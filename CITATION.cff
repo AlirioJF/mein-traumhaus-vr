@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: "Si usas este proyecto, cítalo así."
+title: "Mein Traumhaus VR: recorrido inmersivo por una casa Earthship"
+type: software
+authors:
+  - given-names: Alirio
+    family-names: "Jiménez Franco"
+    alias: AlirioJF
+version: 0.1.0
+date-released: "2026-12-30"
+license: MIT
+repository-code: "https://github.com/AlirioJF/mein-traumhaus-vr"
+keywords: [WebXR, "Meta Quest 3", Earthship, Blender, "three.js", arquitectura]

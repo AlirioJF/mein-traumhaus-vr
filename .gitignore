@@ -1,0 +1,8 @@
+node_modules/
+trabajo/
+*.blend
+*.blend1
+*.exr
+__pycache__/
+.DS_Store
+node_modules
