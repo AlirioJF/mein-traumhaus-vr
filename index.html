@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<!--
+  Mein Traumhaus VR · recorrido inmersivo por una casa Earthship
+  Diseño, concepto y dirección: Alirio Jiménez Franco
+  Código asistido por Claude (Anthropic) · MIT (código) · diseño de la casa: todos los derechos reservados
+-->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Mein Traumhaus VR</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="author" content="Alirio Jiménez Franco">
+<meta name="robots" content="noindex,nofollow">
+<meta name="description" content="Recorrido inmersivo a escala 1:1 por el salón de una casa Earthship, para Meta Quest 3, móvil y PC.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="src/estilo.css">
+<script type="importmap">
+{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}
+</script>
+</head>
+<body>
+<canvas id="lienzo" aria-label="Vista tridimensional del salón"></canvas>
+
+<section id="portada">
+  <h1>Mein Traumhaus</h1>
+  <p>Salón con kiva, a escala real</p>
+  <div id="carga" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+  <p id="estado">Cargando la casa…</p>
+  <div id="acciones" hidden>
+    <button id="entrar-vr" class="principal" hidden>Entrar en VR</button>
+    <button id="entrar-2d">Explorar en pantalla</button>
+  </div>
+  <small>Diseño: Alirio Jiménez Franco</small>
+</section>
+
+<nav id="barra" hidden aria-label="Controles">
+  <button data-ambiente="dia">Día</button>
+  <button data-ambiente="atardecer">Atardecer</button>
+  <button data-ambiente="noche">Noche</button>
+  <button id="b-cinta" aria-pressed="false">Medir</button>
+  <button id="b-datos" aria-pressed="false">Ingeniería</button>
+  <button id="b-vr" hidden>VR</button>
+</nav>
+<p id="aviso" role="status"></p>
+<pre id="panel" hidden></pre>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
