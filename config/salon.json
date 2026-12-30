@@ -1,0 +1,25 @@
+{
+  "zona": "salon",
+  "titulo": "Salón con kiva",
+  "caja_zona": [[-3.35, 0.45, -0.05], [3.45, 7.15, 3.06]],
+  "caja_paseo": [[-2.45, 1.0], [2.6, 6.65]],
+  "caja_vecinos": [[-9.0, -8.0, -0.6], [9.0, 8.0, 7.6]],
+  "semilla": [0.2, 4.6],
+  "altura_libre": 1.9,
+  "radio_cuerpo": 0.17,
+  "alturas_ojo": [0.35, 0.8, 1.2, 1.6, 1.9],
+  "corte_m": 1.25,
+  "rayos": 3000000,
+  "excluir": ["Terreno", "Cesped", "LIB_", "grass", "shrub", "V6_Permacultura"],
+  "reparaciones": {},
+  "suelo": {"objetos": ["Suelo_Madera_Salon"], "z_max": 0.03},
+  "atlas": {
+    "suelo":    {"albedo": 4096, "luz": 1024},
+    "obra":     {"albedo": 4096, "luz": 2048},
+    "muebles":  {"albedo": 4096, "luz": 2048, "muestras": 18},
+    "vecinos":  {"albedo": 4096, "luz": 1024, "muestras": 24, "margen_px": 1.5}
+  },
+  "muestras_luz": 22,
+  "panorama": {"centro": [0.0, 1.0, 1.6], "ancho": 3072},
+  "inicio": {"pos": [0.0, 1.35], "mirar": [1.6, 5.4]}
+}

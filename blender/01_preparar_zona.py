@@ -1,0 +1,441 @@
+# -*- coding: utf-8 -*-
+"""Paso 1 · Convierte una estancia del modelo completo en geometría ligera para VR.
+
+Autor: Alirio Jiménez Franco · código asistido por Claude (Anthropic) · MIT
+
+Idea: la casa completa tiene ~14,6 millones de triángulos. En lugar de simplificar
+a mano, se lanzan millones de rayos desde todos los puntos donde el visitante puede
+estar y se conserva SOLO lo que algún rayo alcanza. El resto se queda en la escena
+de horneado (bloquea y refleja luz) pero no se exporta.
+
+Salida (en la carpeta de trabajo):
+  <zona>_vr.blend  mallas por atlas con UV sin solapes, listas para hornear
+  <zona>_paso.json mapa de celdas transitables + datos para la página
+
+Uso: blender -b Earthship_V14.blend -P blender/01_preparar_zona.py -- config/salon.json trabajo
+"""
+import collections
+import math
+import os
+import random
+import sys
+
+import bpy  # antes que bmesh/mathutils cuando se usa el módulo de pip
+import bmesh
+import numpy as np
+from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from comun import argumentos, coleccion, configurar_cycles, emision, es_vidrio, principled  # noqa: E402
+import json  # noqa: E402
+
+CFG, TRABAJO, EXTRA = argumentos()
+if EXTRA:  # con `python` (módulo bpy) el .blend se pasa como argumento
+    bpy.ops.wm.open_mainfile(filepath=EXTRA[0])
+random.seed(7)
+ESC = bpy.context.scene
+Z0, Z1 = map(Vector, CFG["caja_zona"])
+V0, V1 = map(Vector, CFG["caja_vecinos"])
+dentro = lambda p, a, b: all(a[i] <= p[i] <= b[i] for i in range(3))  # noqa: E731
+
+
+# ---------------------------------------------------------------------------
+# 0. Reparaciones de la copia VR (el .blend original no se toca)
+# ---------------------------------------------------------------------------
+# Opcional: defectos que en una foto no se notan y al caminar sí (la V14 ya no los tiene):
+#   * «bajar»  separa superficies que ocupan el mismo plano (parpadeo o z-fighting)
+#   * «discos» añade suelos que faltan
+rep = CFG.get("reparaciones", {})
+for nombre, dz in rep.get("bajar", {}).items():
+    bpy.data.objects[nombre].location.z -= dz
+for d in rep.get("discos", []):
+    bpy.ops.mesh.primitive_cylinder_add(vertices=64, radius=d["radio"], depth=d["grosor"],
+                                        location=(*d["centro"], d["z"] - d["grosor"] / 2))
+    q = bpy.context.object
+    q.name = d["nombre"]
+    q.data.materials.append(bpy.data.materials[d["material"]])
+bpy.context.view_layer.update()
+
+
+# ---------------------------------------------------------------------------
+# 1. Candidatos: todo lo visible que toca la caja de vecinos, ya sin modificadores
+# ---------------------------------------------------------------------------
+def candidatos():
+    """Genera (nombre, malla evaluada, matriz, objeto original, padre, es_planta)."""
+    dg = bpy.context.evaluated_depsgraph_get()
+    for inst in dg.object_instances:
+        o = inst.object
+        org = o.original
+        if o.type not in ("MESH", "CURVE") or org.hide_render:
+            continue
+        padre = inst.parent.original if inst.is_instance and inst.parent else None
+        # Una curva aparece también como "instancia" de sí misma: se toma una sola vez.
+        if inst.is_instance and padre == org:
+            continue
+        nombres = org.name + " " + (padre.name if padre else "")
+        if any(k in nombres for k in CFG["excluir"]):
+            continue
+        m = inst.matrix_world.copy()
+        esq = [m @ Vector(c) for c in o.bound_box]
+        lo = [min(v[i] for v in esq) for i in range(3)]
+        hi = [max(v[i] for v in esq) for i in range(3)]
+        if any(hi[i] < V0[i] or lo[i] > V1[i] for i in range(3)) or max(hi[i] - lo[i] for i in range(3)) > 60:
+            continue
+        malla = bpy.data.meshes.new_from_object(o, preserve_all_data_layers=True, depsgraph=dg)
+        if malla and len(malla.polygons):
+            yield org.name, malla, m, org, padre, bool(padre)
+
+
+def normalizar(malla, matriz, org):
+    """Guarda las coordenadas de textura originales como atributos y pasa a mundo.
+
+    Los materiales procedurales usan coordenadas «Generated» y «Object». Al recortar
+    y unir mallas esas coordenadas cambiarían y la veta de la madera saltaría de
+    sitio; por eso se congelan aquí en los atributos vr_gen y vr_obj.
+    """
+    n = len(malla.vertices)
+    co = np.empty(n * 3, np.float32)
+    malla.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    lo, hi = co.min(0), co.max(0)
+    if org.type == "MESH":
+        loc, tam = np.array(org.data.texspace_location), np.array(org.data.texspace_size)
+    else:
+        loc, tam = (lo + hi) / 2, (hi - lo) / 2
+    gen = (co - loc) / np.maximum(2 * tam, 1e-6) + 0.5
+    for nombre, dat in (("vr_gen", gen), ("vr_obj", co)):
+        at = malla.attributes.new(nombre, "FLOAT_VECTOR", "POINT")
+        at.data.foreach_set("vector", dat.astype(np.float32).ravel())
+    # Primer canal UV con nombre común, para que sobreviva a la unión.
+    if not malla.uv_layers:
+        # Sin UV en el modelo: proyección en planta, 1 repetición cada 1,96 m como el pabellón.
+        nuevo = malla.uv_layers.new(name="UV0")
+        lv = np.empty(len(malla.loops), np.int32)
+        malla.loops.foreach_get("vertex_index", lv)
+        nuevo.uv.foreach_set("vector", (co[lv][:, :2] * 0.51).astype(np.float32).ravel())
+    uv = malla.uv_layers.active or malla.uv_layers[0]
+    activo = uv.name
+    for u in [u.name for u in malla.uv_layers if u.name != activo]:
+        malla.uv_layers.remove(malla.uv_layers[u])
+    malla.uv_layers[0].name = "UV0"
+    malla.transform(matriz)
+    if matriz.to_3x3().determinant() < 0:
+        malla.flip_normals()
+
+
+def trocear(malla, paso):
+    """Corta mallas grandes en una rejilla: un muro de 24 m se puede conservar a trozos."""
+    bm = bmesh.new()
+    bm.from_mesh(malla)
+    # Un polígono cóncavo de muchos lados se corta mal y deja huecos: primero, triángulos.
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])
+    for eje in (0, 1):
+        lo = max(min(v.co[eje] for v in bm.verts), V0[eje])
+        hi = min(max(v.co[eje] for v in bm.verts), V1[eje])
+        k = math.ceil(lo / paso)
+        while k * paso < hi:
+            no = Vector((0, 0, 0))
+            no[eje] = 1
+            bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:],
+                                   plane_co=no * (k * paso), plane_no=no)
+            k += 1
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])
+    bm.to_mesh(malla)
+    bm.free()
+
+
+def reducir(malla, objetivo):
+    """Reduce una planta de cientos de miles de triángulos a `objetivo`."""
+    tri = len(malla.loops) - 2 * len(malla.polygons)
+    if tri <= objetivo:
+        return malla
+    o = bpy.data.objects.new("tmp", malla)
+    ESC.collection.objects.link(o)
+    md = o.modifiers.new("d", "DECIMATE")
+    md.ratio = objetivo / tri
+    dg = bpy.context.evaluated_depsgraph_get()
+    res = bpy.data.meshes.new_from_object(o.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
+    bpy.data.objects.remove(o)
+    return res
+
+
+piezas, ocultar = [], set()
+for nombre, malla, matriz, org, padre, planta in list(candidatos()):
+    normalizar(malla, matriz, org)
+    if planta:
+        c = sum((v.co for v in malla.vertices), Vector()) / len(malla.vertices)
+        malla = reducir(malla, 7000 if dentro(c, Z0, Z1) else 2500)
+    else:
+        d = [max(v.co[i] for v in malla.vertices) - min(v.co[i] for v in malla.vertices) for i in range(2)]
+        if max(d) > 2.5:
+            trocear(malla, CFG["corte_m"])
+    piezas.append((nombre, malla, planta))
+    ocultar.add(padre.name if padre else org.name)
+print("CANDIDATOS", len(piezas), "triángulos", sum(len(m.loops) - 2 * len(m.polygons) for _, m, _ in piezas))
+
+# ---------------------------------------------------------------------------
+# 2. Árbol de rayos común (los vidrios se atraviesan)
+# ---------------------------------------------------------------------------
+verts, polis, duenyo = [], [], []
+for ip, (_, m, _) in enumerate(piezas):
+    base = len(verts)
+    verts.extend(v.co[:] for v in m.vertices)
+    vid = [es_vidrio(x) for x in m.materials] or [False]
+    for p in m.polygons:
+        if vid[min(p.material_index, len(vid) - 1)]:
+            continue
+        polis.append([base + i for i in p.vertices])
+        duenyo.append((ip, p.index))
+arbol = BVHTree.FromPolygons(verts, polis)
+
+# ---------------------------------------------------------------------------
+# 3. Mapa de paso: ¿dónde cabe una persona?
+# ---------------------------------------------------------------------------
+CEL = 0.05  # m por celda
+(px0, py0), (px1, py1) = CFG["caja_paseo"]
+nx, ny = int((px1 - px0) / CEL) + 1, int((py1 - py0) / CEL) + 1
+libre = np.zeros((ny, nx), bool)
+for j in range(ny):
+    for i in range(nx):
+        h = arbol.ray_cast(Vector((px0 + i * CEL, py0 + j * CEL, CFG["altura_libre"])), Vector((0, 0, -1)), 5)
+        libre[j, i] = h[0] is not None and -0.05 < h[0].z < 0.09
+# Se resta el radio del cuerpo a los obstáculos.
+r = int(round(CFG["radio_cuerpo"] / CEL))
+ok = libre.copy()
+for dj in range(-r, r + 1):
+    for di in range(-r, r + 1):
+        if di * di + dj * dj > r * r + 1:
+            continue
+        ok &= np.pad(libre, r, constant_values=True)[r + dj:r + dj + ny, r + di:r + di + nx]
+# Solo la zona conectada con el punto de inicio.
+si, sj = int((CFG["semilla"][0] - px0) / CEL), int((CFG["semilla"][1] - py0) / CEL)
+if not ok[sj, si]:
+    d = [(abs(j - sj) + abs(i - si), j, i) for j in range(ny) for i in range(nx) if ok[j, i]]
+    _, sj, si = min(d)
+zona = np.zeros_like(ok)
+cola = collections.deque([(sj, si)])
+zona[sj, si] = True
+while cola:
+    j, i = cola.popleft()
+    for a, b in ((j + 1, i), (j - 1, i), (j, i + 1), (j, i - 1)):
+        if 0 <= a < ny and 0 <= b < nx and ok[a, b] and not zona[a, b]:
+            zona[a, b] = True
+            cola.append((a, b))
+print("PASO %.1f m2 de %.1f m2 libres" % (zona.sum() * CEL ** 2, libre.sum() * CEL ** 2))
+
+# ---------------------------------------------------------------------------
+# 4. Visibilidad: rayos desde todos los puntos de vista posibles
+# ---------------------------------------------------------------------------
+celdas = np.argwhere(zona)
+visto = collections.Counter()
+rng = np.random.default_rng(7)
+N = CFG["rayos"]
+for ini in range(0, N, 200000):
+    k = min(200000, N - ini)
+    c = celdas[rng.integers(len(celdas), size=k)]
+    ox = px0 + (c[:, 1] + rng.random(k) - .5) * CEL
+    oy = py0 + (c[:, 0] + rng.random(k) - .5) * CEL
+    oz = rng.choice(CFG["alturas_ojo"], k)
+    d = rng.normal(size=(k, 3))
+    d /= np.linalg.norm(d, axis=1)[:, None]
+    for x, y, z, (a, b, e) in zip(ox.tolist(), oy.tolist(), oz.tolist(), d.tolist()):
+        h = arbol.ray_cast((x, y, z), (a, b, e), 40)
+        if h[2] is not None:
+            # signo > 0: se ha visto la cara de delante
+            visto[(h[2], h[1][0] * a + h[1][1] * b + h[1][2] * e < 0)] += 1
+
+vistas = collections.defaultdict(dict)  # pieza -> {cara: voltear}
+for (g, delante), n in visto.items():
+    ip, f = duenyo[g]
+    vistas[ip].setdefault(f, [0, 0])[0 if delante else 1] += n
+
+
+# ---------------------------------------------------------------------------
+# 5. Reparto en atlas
+# ---------------------------------------------------------------------------
+def clase(nombre, malla, planta, cara):
+    """Decide a qué grupo de exportación pertenece una cara visible."""
+    mat = malla.materials[min(cara.material_index, len(malla.materials) - 1)] if malla.materials else None
+    if emision(mat) and not planta:
+        return "luminosos"
+    if planta:
+        return "plantas"
+    if nombre in CFG["suelo"]["objetos"] and cara.normal.z * 1 and abs(cara.normal.z) > .9:
+        return "suelo"
+    if not dentro(cara.center, Z0, Z1):
+        return "vecinos"
+    # Obra = piezas grandes (muros, techo, arco); muebles = el resto.
+    lado = max(malla["vr_lado"])
+    return "obra" if lado > 2.45 and not nombre.startswith(("V11_Sofa", "V11_Alf", "V12_Alf")) else "muebles"
+
+
+destino = coleccion("VR_Exportar")
+resto_col = coleccion("VR_Resto")
+grupos = collections.defaultdict(list)
+for ip, (nombre, malla, planta) in enumerate(piezas):
+    mn = [min(v.co[i] for v in malla.vertices) for i in range(3)]
+    mx = [max(v.co[i] for v in malla.vertices) for i in range(3)]
+    malla["vr_lado"] = [mx[i] - mn[i] for i in range(3)]
+    vid = [es_vidrio(x) for x in malla.materials] or [False]
+    reparto, voltear = {}, set()
+    vecinas = collections.defaultdict(set)
+    for p in malla.polygons:
+        for v in p.vertices:
+            vecinas[v].add(p.index)
+    v_ip = vistas.get(ip, {})
+    # Un anillo de margen: evita agujeros en caras muy pequeñas que ningún rayo tocó.
+    # (Para plantas no hace falta y ahorra triángulos.)
+    marcadas = set(v_ip)
+    if not planta:
+        for f in list(v_ip):
+            p = malla.polygons[f]
+            if p.area < .02:
+                for v in p.vertices:
+                    marcadas |= {q for q in vecinas[v] if malla.polygons[q].area < .02}
+    for p in malla.polygons:
+        if vid[min(p.material_index, len(vid) - 1)]:
+            if dentro(p.center, V0, V1):
+                reparto[p.index] = "vidrio"
+        elif p.index in marcadas:
+            reparto[p.index] = clase(nombre, malla, planta, p)
+            a, b = v_ip.get(p.index, (1, 0))
+            if b > a:
+                voltear.add(p.index)
+    for g in set(reparto.values()) | {"_resto"}:
+        bm = bmesh.new()
+        bm.from_mesh(malla)
+        bm.faces.ensure_lookup_table()
+        if voltear and g != "_resto":
+            bmesh.ops.reverse_faces(bm, faces=[bm.faces[i] for i in voltear if reparto.get(i) == g])
+            bm.faces.ensure_lookup_table()
+        fuera = [f for f in bm.faces if reparto.get(f.index, "_resto") != g]
+        bmesh.ops.delete(bm, geom=fuera, context="FACES")
+        if len(bm.faces):
+            nueva = malla.copy()
+            bm.to_mesh(nueva)
+            o = bpy.data.objects.new("VR_%s_%s" % (g, nombre), nueva)
+            o["origen"] = nombre
+            (resto_col if g == "_resto" else destino).objects.link(o)
+            grupos[g].append(o)
+        bm.free()
+
+# Los originales ya están representados por sus copias recortadas.
+for n in ocultar:
+    bpy.data.objects[n].hide_render = True
+
+
+# ---------------------------------------------------------------------------
+# 6. Materiales: coordenadas congeladas y metales tratados como difusos
+# ---------------------------------------------------------------------------
+def material_vr(mat):
+    """Copia del material que lee vr_gen / vr_obj en vez de coordenadas del objeto."""
+    n = "VR_" + mat.name
+    if n in bpy.data.materials:
+        return bpy.data.materials[n]
+    c = mat.copy()
+    c.name = n
+    nt = c.node_tree
+    if not nt:
+        return c
+
+    def atributo(nombre):
+        a = nt.nodes.new("ShaderNodeAttribute")
+        a.attribute_name = nombre
+        return a.outputs["Vector"]
+
+    for nodo in list(nt.nodes):
+        if nodo.type == "TEX_COORD":
+            for sal, at in (("Generated", "vr_gen"), ("Object", "vr_obj")):
+                for en in [l.to_socket for l in nodo.outputs[sal].links]:
+                    nt.links.new(atributo(at), en)
+        elif nodo.type in ("TEX_NOISE", "TEX_VORONOI", "TEX_WAVE", "TEX_BRICK", "TEX_MAGIC", "TEX_CHECKER"):
+            if not nodo.inputs["Vector"].is_linked:
+                nt.links.new(atributo("vr_gen"), nodo.inputs["Vector"])
+    # Sin desplazamiento real: con mallas gruesas levanta picos que atraviesan otros suelos.
+    c.displacement_method = "BUMP"
+    for nodo in nt.nodes:
+        if nodo.type == "OUTPUT_MATERIAL":
+            for l in list(nodo.inputs["Displacement"].links):
+                nt.links.remove(l)
+    p = principled(c)
+    if p and not p.inputs["Metallic"].is_linked:
+        # Un metal no tiene color difuso: sin esto el latón saldría negro en VR.
+        p.inputs["Metallic"].default_value = 0.0
+    return c
+
+
+for g, objs in grupos.items():
+    for o in objs:
+        for s in o.material_slots:
+            if s.material:
+                s.material = material_vr(s.material)
+
+
+def unir(objs, nombre):
+    """Une los objetos de un atlas: cada atlas será un solo draw call."""
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in objs:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]
+    if len(objs) > 1:
+        bpy.ops.object.join()
+    o = bpy.context.view_layer.objects.active
+    o.name = o.data.name = nombre
+    return o
+
+
+resumen = {}
+for g in list(grupos):
+    o = unir(grupos[g], "VR_" + g)
+    tri = len(o.data.loops) - 2 * len(o.data.polygons)
+    resumen[g] = tri
+    if g in CFG["atlas"]:
+        uv = o.data.uv_layers.new(name="UV_ATLAS")
+        o.data.uv_layers.active = uv
+        bpy.context.view_layer.objects.active = o
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.smart_project(angle_limit=math.radians(78), island_margin=0.0, area_weight=0.0,
+                                 correct_aspect=True, scale_to_bounds=False)
+        bpy.ops.uv.select_all(action="SELECT")
+        bpy.ops.uv.average_islands_scale()
+        # Margen de 4 px en el mapa de luz. Con miles de islas (vecinos) ese margen se comería
+        # casi todo el atlas: ahí se mide sobre el albedo, que es el que se ve borroso.
+        muchas = CFG["atlas"][g].get("margen_px")
+        margen = muchas / CFG["atlas"][g]["albedo"] if muchas else 4.0 / CFG["atlas"][g]["luz"]
+        bpy.ops.uv.pack_islands(margin_method="FRACTION", margin=margen, rotate=True)
+        bpy.ops.object.mode_set(mode="OBJECT")
+        # El primer canal sigue siendo el activo para las texturas de imagen originales.
+        o.data.uv_layers["UV0"].active_render = True
+print("TRIANGULOS", resumen, "exportados", sum(v for k, v in resumen.items() if k != "_resto"))
+
+# Control de huecos: los mismos rayos deben encontrar la misma superficie que en el original.
+vx, px = [], []
+for g in grupos:
+    if g in ("_resto", "vidrio"):
+        continue
+    m = bpy.data.objects["VR_" + g].data
+    b0 = len(vx)
+    vx.extend(v.co[:] for v in m.vertices)
+    px.extend([b0 + i for i in p.vertices] for p in m.polygons)
+nuevo = BVHTree.FromPolygons(vx, px)
+N2, malos, ejemplos = 40000, 0, []
+c = celdas[rng.integers(len(celdas), size=N2)]
+d = rng.normal(size=(N2, 3))
+d /= np.linalg.norm(d, axis=1)[:, None]
+for (cj, ci), e in zip(c.tolist(), d.tolist()):
+    o3 = (px0 + ci * CEL, py0 + cj * CEL, 1.6)
+    a, b = arbol.ray_cast(o3, e, 40), nuevo.ray_cast(o3, e, 40)
+    if a[3] is not None and (b[3] is None or b[3] - a[3] > .01):
+        malos += 1
+        if len(ejemplos) < 8:
+            ejemplos.append([round(x, 2) for x in a[0]])
+print("HUECOS %.2f %% de los rayos" % (100 * malos / N2), ejemplos)
+
+json.dump({"origen": [px0, py0], "celda": CEL, "nx": nx, "ny": ny,
+           "filas": ["".join("1" if x else "0" for x in f) for f in zona]},
+          open(os.path.join(TRABAJO, CFG["zona"] + "_paso.json"), "w"))
+configurar_cycles(CFG["muestras_luz"])
+bpy.ops.wm.save_as_mainfile(filepath=os.path.join(TRABAJO, CFG["zona"] + "_vr.blend"), compress=False, copy=True)
+print("PREPARADO", CFG["zona"])
