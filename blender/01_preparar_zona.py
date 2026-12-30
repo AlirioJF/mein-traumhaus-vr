@@ -84,7 +84,9 @@ def candidatos():
             continue
         malla = bpy.data.meshes.new_from_object(o, preserve_all_data_layers=True, depsgraph=dg)
         if malla and len(malla.polygons):
-            yield org.name, malla, m, org, padre, bool(padre)
+            # Árboles y hortalizas modelados aparte: también son hojas de dos caras.
+            planta = bool(padre) or org.name.startswith(tuple(CFG.get("plantas_extra", [])) or "\0")
+            yield org.name, malla, m, org, padre, planta
 
 
 def normalizar(malla, matriz, org):
@@ -165,7 +167,8 @@ for nombre, malla, matriz, org, padre, planta in list(candidatos()):
     normalizar(malla, matriz, org)
     if planta:
         c = sum((v.co for v in malla.vertices), Vector()) / len(malla.vertices)
-        malla = reducir(malla, 7000 if dentro(c, Z0, Z1) else 2500)
+        lim = CFG.get("triangulos_planta", [7000, 2500, 7000])
+        malla = reducir(malla, lim[2] if not padre else lim[0] if dentro(c, Z0, Z1) else lim[1])
     else:
         d = [max(v.co[i] for v in malla.vertices) - min(v.co[i] for v in malla.vertices) for i in range(2)]
         if max(d) > 2.5:
@@ -200,6 +203,11 @@ for j in range(ny):
     for i in range(nx):
         h = arbol.ray_cast(Vector((px0 + i * CEL, py0 + j * CEL, CFG["altura_libre"])), Vector((0, 0, -1)), 5)
         libre[j, i] = h[0] is not None and -0.05 < h[0].z < 0.09
+# Recorrido por rectángulos: evita entrar en estancias que aún no están horneadas a detalle.
+if CFG.get("paseos"):
+    X, Y = px0 + np.arange(nx) * CEL, py0 + np.arange(ny) * CEL
+    libre &= np.any([((X >= a) & (X <= c))[None, :] & ((Y >= b) & (Y <= d))[:, None]
+                     for (a, b), (c, d) in CFG["paseos"]], axis=0)
 # Se resta el radio del cuerpo a los obstáculos.
 r = int(round(CFG["radio_cuerpo"] / CEL))
 ok = libre.copy()
@@ -261,10 +269,16 @@ def clase(nombre, malla, planta, cara):
         return "luminosos"
     if planta:
         return "plantas"
+    if nombre in CFG.get("terreno", []):
+        return "terreno"
     if nombre in CFG["suelo"]["objetos"] and cara.normal.z * 1 and abs(cara.normal.z) > .9:
         return "suelo"
     if not dentro(cara.center, Z0, Z1):
         return "vecinos"
+    if nombre.startswith(tuple(CFG.get("cerca", [])) or "\0") and cara.center.y > CFG["y_jardin"]:
+        return "cerca"  # lo que se mira de cerca: atlas propio, con más resolución
+    if "jardin" in CFG["atlas"] and cara.center.y < CFG["y_jardin"]:
+        return "jardin"
     # Obra = piezas grandes (muros, techo, arco); muebles = el resto.
     lado = max(malla["vr_lado"])
     return "obra" if lado > 2.45 and not nombre.startswith(("V11_Sofa", "V11_Alf", "V12_Alf")) else "muebles"
@@ -287,16 +301,24 @@ for ip, (nombre, malla, planta) in enumerate(piezas):
     # Un anillo de margen: evita agujeros en caras muy pequeñas que ningún rayo tocó.
     # (Para plantas no hace falta y ahorra triángulos.)
     marcadas = set(v_ip)
+    if planta and v_ip and dentro(Vector(mn) * .5 + Vector(mx) * .5, Z0, Z1):
+        marcadas = {p.index for p in malla.polygons}  # planta cercana: entera, sin hojas mordidas
     if not planta:
         for f in list(v_ip):
             p = malla.polygons[f]
             if p.area < .02:
                 for v in p.vertices:
                     marcadas |= {q for q in vecinas[v] if malla.polygons[q].area < .02}
+    # Muebles y objetos: se exportan enteros. Al agacharse o asomarse, quien visita la casa ve
+    # caras que ningún rayo de muestra alcanzó, y el mueble parecería hueco.
+    if (not planta and v_ip and max(malla["vr_lado"]) < 3.2 and len(malla.polygons) < 20000
+            and dentro(Vector(mn), Z0, Z1) and dentro(Vector(mx), Z0, Z1)):
+        marcadas = {p.index for p in malla.polygons}
     for p in malla.polygons:
         if vid[min(p.material_index, len(vid) - 1)]:
             if dentro(p.center, V0, V1):
-                reparto[p.index] = "vidrio"
+                m_ = malla.materials[min(p.material_index, len(vid) - 1)]
+                reparto[p.index] = "agua" if "agua" in m_.name.lower() else "vidrio"
         elif p.index in marcadas:
             reparto[p.index] = clase(nombre, malla, planta, p)
             a, b = v_ip.get(p.index, (1, 0))
@@ -403,7 +425,7 @@ for g in list(grupos):
         # Margen de 4 px en el mapa de luz. Con miles de islas (vecinos) ese margen se comería
         # casi todo el atlas: ahí se mide sobre el albedo, que es el que se ve borroso.
         muchas = CFG["atlas"][g].get("margen_px")
-        margen = muchas / CFG["atlas"][g]["albedo"] if muchas else 4.0 / CFG["atlas"][g]["luz"]
+        margen = muchas / CFG["atlas"][g]["albedo"] if muchas else CFG["atlas"][g].get("margen_luz", 4.0) / CFG["atlas"][g]["luz"]
         bpy.ops.uv.pack_islands(margin_method="FRACTION", margin=margen, rotate=True)
         bpy.ops.object.mode_set(mode="OBJECT")
         # El primer canal sigue siendo el activo para las texturas de imagen originales.
@@ -413,7 +435,7 @@ print("TRIANGULOS", resumen, "exportados", sum(v for k, v in resumen.items() if 
 # Control de huecos: los mismos rayos deben encontrar la misma superficie que en el original.
 vx, px = [], []
 for g in grupos:
-    if g in ("_resto", "vidrio"):
+    if g in ("_resto", "vidrio", "agua"):
         continue
     m = bpy.data.objects["VR_" + g].data
     b0 = len(vx)

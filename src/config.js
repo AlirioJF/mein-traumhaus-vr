@@ -23,17 +23,29 @@ export const HERCIOS = 72;              // frecuencia pedida a las gafas
  * La página las convierte a three.js con (x, 0, -y).
  */
 export const PUNTOS = [
-  { nombre: 'Entrada', pos: [0.0, 1.35], mirar: [1.6, 5.4] },
-  { nombre: 'Sofá',    pos: [0.3, 4.6],  mirar: [2.5, 2.6] },
-  { nombre: 'Kiva',    pos: [-0.3, 4.0], mirar: [2.1, 5.6] },
-  { nombre: 'Torre',   pos: [-0.6, 3.4], mirar: [-2.0, 7.0] },
+  { nombre: 'Entrada',     pos: [0.0, 1.35],   mirar: [1.6, 5.4] },
+  { nombre: 'Kiva',        pos: [0.2, 4.4],    mirar: [2.5, 6.2] },
+  { nombre: 'Pabellón',    pos: [0.0, 0.3],    mirar: [0.0, -4.0] },
+  { nombre: 'Estanque',    pos: [-1.5, -2.3],  mirar: [0.9, -3.7] },
+  { nombre: 'Invernadero', pos: [3.6, -0.35],  mirar: [7.0, -1.9] },
+  { nombre: 'Torre',       pos: [-2.0, 5.6],   mirar: [-2.0, 9.0] },
 ];
 
 /** Etiquetas de ingeniería: resultados del predimensionado V12/V13 (no son cálculo oficial). */
 export const ETIQUETAS = [
   { pos: [0.0, 0.95, 2.45],  texto: ['Arco del salón', 'HEB 260 oculta · η 0,61'] },
   { pos: [-0.68, 4.0, 2.85], texto: ['Viga norte-sur', 'HEB 240 en forjado · η 0,63'] },
-  { pos: [0.3, 6.6, 1.95],   texto: ['Muro norte', 'Neumáticos + geomallas + corona'] },
-  { pos: [2.1, 5.6, 1.95],   texto: ['Kiva', 'Masa térmica de adobe'] },
+  { pos: [-0.6, 6.4, 2.45],  texto: ['Muro norte', 'Neumáticos + geomallas + corona'] },
+  { pos: [2.1, 5.7, 2.05],   texto: ['Kiva', 'Humos: hogar → bancos → chimenea'] },
+  { pos: [0.4, 6.1, 1.12],   texto: ['Banco caliente', 'Esquema · tiro por calcular'] },
   { pos: [1.0, 3.0, 0.75],   texto: ['Forjado', 'Rollizos Ø 28 cm cada 65 cm'] },
+  { pos: [0.0, -4.4, 1.35],  texto: ['Franja de plantas', 'Tierra a 60 cm del suelo'] },
+];
+
+/** Recorrido de los humos por la kiva y los bancos (esquema de la V15, en metros). */
+export const HUMERO = [
+  [2.33, 6.03, 0.85], [1.98, 6.18, 0.30], [1.56, 6.18, 0.17], [0.78, 6.22, 0.17], [0.0, 6.24, 0.17], [-0.59, 6.23, 0.17],
+  [-0.70, 6.36, 0.24], [-0.59, 6.49, 0.30], [0.0, 6.50, 0.30], [0.79, 6.48, 0.30], [1.58, 6.44, 0.30], [2.30, 6.38, 0.30],
+  [3.04, 5.87, 0.30], [2.95, 5.27, 0.30], [2.85, 4.68, 0.30], [2.77, 4.32, 0.27], [2.64, 4.26, 0.20], [2.55, 4.40, 0.17],
+  [2.63, 4.92, 0.17], [2.72, 5.51, 0.17], [2.60, 6.05, 0.35], [2.52, 6.20, 1.2], [2.50, 6.20, 2.95],
 ];

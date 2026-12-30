@@ -13,7 +13,7 @@ import { ControlesPantalla } from './pantalla.js';
 import { LocomocionVR } from './vr.js';
 import { Menu } from './menu.js';
 import { Cinta } from './cinta.js';
-import { etiquetas } from './carteles.js';
+import { etiquetas, humero } from './carteles.js';
 
 const $ = (id) => document.getElementById(id);
 const avisar = (t, ms = 5000) => { $('aviso').textContent = t; clearTimeout(avisar.t); if (ms) avisar.t = setTimeout(() => { $('aviso').textContent = ''; }, ms); };
@@ -53,6 +53,7 @@ async function iniciar() {
   const paso = new Paso(datos);
   const cinta = new Cinta(solidos);
   const carteles = etiquetas();
+  carteles.add(humero());
   let actual = 'dia', loco = null;
 
   const poner = (n, ya) => {
@@ -75,8 +76,8 @@ async function iniciar() {
   const menu = new Menu([
     Object.keys(AMBIENTES).map((n) => ({ texto: () => ({ dia: 'Día', atardecer: 'Atardecer', noche: 'Noche' })[n],
       activo: () => actual === n, accion: () => poner(n) })),
-    PUNTOS.slice(0, 2).map((p) => ({ texto: () => p.nombre, accion: () => viajar(p) })),
-    PUNTOS.slice(2, 4).map((p) => ({ texto: () => p.nombre, accion: () => viajar(p) })),
+    PUNTOS.slice(0, 3).map((p) => ({ texto: () => p.nombre, accion: () => viajar(p) })),
+    PUNTOS.slice(3, 6).map((p) => ({ texto: () => p.nombre, accion: () => viajar(p) })),
     [{ texto: () => 'Cinta métrica', activo: () => cinta.activa, accion: alternarCinta },
       { texto: () => 'Ingeniería', activo: () => carteles.visible, accion: alternarCarteles }],
     [{ texto: () => 'Avance suave', activo: () => !!loco?.suave, accion: () => { loco.suave = !loco.suave; } },

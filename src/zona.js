@@ -21,6 +21,7 @@ export const luz = {
   uLamparas: { value: 1 },
   uExp:      { value: 1 },
   uLUT:      { value: null },
+  uT:        { value: 0 }, // segundos, para las ondas del agua
 };
 
 const TONO = /* glsl */`
@@ -39,6 +40,7 @@ const OJO = /* glsl */`
 /** Material con luz en textura (suelo, obra, muebles, vecinos). */
 function materialAtlas(albedo, natural, lamparas, escala) {
   return new THREE.ShaderMaterial({
+    side: THREE.DoubleSide, // una pieza fina no debe desaparecer vista por detrás
     uniforms: { ...luz, tA: { value: albedo }, tN: { value: natural }, tL: { value: lamparas },
       uEsc: { value: new THREE.Vector2(...escala) } },
     vertexShader: /* glsl */`
@@ -108,6 +110,28 @@ function materialVidrio() {
       void main() {
         float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 4.0);
         gl_FragColor = vec4(tono(vec3(0.55, 0.65, 0.70) * uNatural), 0.03 + 0.35 * f);
+      }`,
+  });
+}
+
+/** Agua: oscura al mirar hacia abajo y espejo del cielo en ángulo rasante, con ondas suaves. */
+function materialAgua() {
+  return new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    uniforms: { ...luz },
+    vertexShader: /* glsl */`
+      varying vec3 vP;
+      void main() { vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: /* glsl */`
+      precision highp float; uniform vec3 uNatural; uniform float uLamparas, uT; varying vec3 vP; ${TONO}
+      void main() {
+        vec2 q = vP.xz * 6.0;
+        vec3 n = normalize(vec3(sin(q.x + 0.7 * q.y + uT) + sin(1.9 * q.y - 1.3 * uT), 60.0, sin(q.y - 0.6 * q.x + 0.8 * uT) + sin(1.7 * q.x + uT)));
+        vec3 v = normalize(cameraPosition - vP);
+        float f = 0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 4.0);
+        vec3 fondo = vec3(0.012, 0.045, 0.042) * (uNatural + 0.15 * uLamparas);
+        vec3 cielo = mix(vec3(0.20, 0.26, 0.22), vec3(0.42, 0.52, 0.62), clamp(reflect(-v, n).y * 2.5, 0.0, 1.0)) * uNatural;
+        gl_FragColor = vec4(tono(mix(fondo, cielo, f)), mix(0.62, 0.97, f));
       }`,
   });
 }
@@ -188,6 +212,7 @@ export async function cargarZona(renderer, progreso) {
       solidos.push(o);
     } else if (g === 'plantas') o.material = materialPlantas(T['plantas_albedo.ktx2'], man.plantas);
     else if (g === 'luminosos') { o.material = materialLuminoso(); }
+    else if (g === 'agua') { o.material = materialAgua(); o.renderOrder = 15; }
     else if (g === 'vidrio') { o.material = materialVidrio(); o.renderOrder = 20; }
   });
   grupo.add(modelo.scene, paisaje(T['panorama.ktx2'], man.panorama.escala, man.panorama.centro));
@@ -204,6 +229,7 @@ export function ambiente(nombre, instante = false) {
   if (instante) { luz.uNatural.value.copy(meta.n); luz.uLamparas.value = meta.l; luz.uExp.value = meta.e; meta = null; }
 }
 export function animarAmbiente(dt) {
+  luz.uT.value = (luz.uT.value + dt) % 628.3185;
   if (!meta) return;
   const k = 1 - Math.exp(-dt * 3);
   luz.uNatural.value.lerp(meta.n, k);

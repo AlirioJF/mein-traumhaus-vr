@@ -178,6 +178,20 @@ def triangulos(o, uv=None, normales=False, por_vertice=()):
     return {k: x[prim] for k, x in d.items()}, inv.ravel()
 
 
+def color_medio(entrada, nivel=0):
+    """Color representativo de una entrada: si es procedural, la media de sus rampas o mezclas."""
+    if not entrada.is_linked or nivel > 6:
+        v = entrada.default_value
+        return [v[0], v[1], v[2]] if hasattr(v, "__len__") else [v] * 3
+    n = entrada.links[0].from_node
+    if n.type == "VALTORGB":
+        return np.mean([list(e.color[:3]) for e in n.color_ramp.elements], 0).tolist()
+    if n.type == "RGB":
+        return list(n.outputs[0].default_value[:3])
+    cs = [color_medio(e, nivel + 1) for e in n.inputs if e.type == "RGBA" and e.enabled]
+    return np.mean(cs, 0).tolist() if cs else [.3, .3, .3]
+
+
 glb = GLB()
 man = {"zona": ZONA, "titulo": CFG["titulo"], "autor": "Alirio Jiménez Franco", "atlas": {}, "archivos": ["zona.glb", "agx.lut"]}
 
@@ -200,10 +214,12 @@ for g in CFG["atlas"]:
     glb.malla(g, at, idx)
     print("ATLAS", g, len(idx) // 3, "tri", escalas, flush=True)
 
-# --- Plantas: las fotos de hojas originales se reúnen en una rejilla de 4 x 4 --------
+# --- Plantas: las fotos de hojas originales se reúnen en una rejilla --------
 p = bpy.data.objects.get("VR_plantas")
 if p and p.data.color_attributes.get("vr_natural"):
-    LADO, CEL = 2048, 512
+    # Una casilla por material: 4 x 4 si caben, o más si hay muchas especies.
+    REJ, CEL = max(4, math.ceil(math.sqrt(len(p.material_slots)))), 512
+    LADO = REJ * CEL
     hoja = np.zeros((LADO, LADO, 4), np.float32)
     hoja[..., 3] = 1
     m = p.data
@@ -218,7 +234,7 @@ if p and p.data.color_attributes.get("vr_natural"):
                     alfa = n.image
                 elif "diff" in t or "col" in t or "albedo" in t:
                     img = n.image
-        i, j = k % 4, (k // 4) % 4
+        i, j = k % REJ, k // REJ
         celda[k] = (i, j)
         trozo = np.ones((CEL, CEL, 4), np.float32)
 
@@ -232,10 +248,11 @@ if p and p.data.color_attributes.get("vr_natural"):
 
         if img:
             trozo[..., :3] = reducida(img)[..., :3]  # ya está en sRGB
-            if alfa:  # hojas: compensa la luz que en Cycles atraviesa la hoja
-                trozo[..., :3] = np.clip(trozo[..., :3] * 1.6, 0, 1)
+            if alfa:  # hojas: compensa la luz que en Cycles atraviesa la hoja; las muy oscuras, más
+                verde = trozo[..., :3][reducida(alfa)[..., 0] > .5]
+                trozo[..., :3] = np.clip(trozo[..., :3] * np.clip(.42 / max(verde.max(1).mean(), .01), 1.5, 3.2), 0, 1)
         elif pr:
-            trozo[..., :3] = srgb(np.array(pr.inputs["Base Color"].default_value[:3]))
+            trozo[..., :3] = srgb(np.array(color_medio(pr.inputs["Base Color"])))
         if alfa:
             trozo[..., 3] = reducida(alfa)[..., 0]
         hoja[j * CEL:(j + 1) * CEL, i * CEL:(i + 1) * CEL] = trozo
@@ -249,7 +266,7 @@ if p and p.data.color_attributes.get("vr_natural"):
     m.polygons.foreach_get("loop_total", tot)
     ij = np.array([celda.get(k, (0, 0)) for k in range(max(len(celda), 1))])[np.repeat(np.minimum(mi, len(celda) - 1), tot)]
     f = np.where((uv >= 0) & (uv <= 1), uv, uv - np.floor(uv))
-    uv = (ij + np.clip(f, .01, .99)) / 4
+    uv = (ij + np.clip(f, .01, .99)) / REJ
     m.uv_layers["UV0"].uv.foreach_set("vector", uv.astype(np.float32).ravel())
     luces, esc = [], []
     for pase in ("natural", "lamparas"):
@@ -269,9 +286,10 @@ if o:
         for li in pol.loop_indices:
             c[li] = e
     glb.malla("luminosos", *triangulos(o, por_vertice=[("_COLOR", c)]))
-o = bpy.data.objects.get("VR_vidrio")
-if o:
-    glb.malla("vidrio", *triangulos(o, normales=True))
+for g in ("vidrio", "agua"):
+    o = bpy.data.objects.get("VR_" + g)
+    if o:
+        glb.malla(g, *triangulos(o, normales=True))
 glb.escribir(os.path.join(SAL, "zona.glb"))
 
 # ---------------------------------------------------------------------------
@@ -307,8 +325,9 @@ if not os.path.exists(pan):
     for n in ("VR_Exportar", "VR_Resto"):
         for q in bpy.data.collections[n].objects:
             q.hide_render = True
+    # Piezas de la casa que no se exportan y que en el paisaje quedarían flotando.
     for q in ESC.objects:
-        if q.type == "LIGHT" and q.data.type != "SUN":
+        if (q.type == "LIGHT" and q.data.type != "SUN") or any(k in q.name for k in CFG.get("ocultar_panorama", [])):
             q.hide_render = True
     configurar_cycles(24)
     ESC.cycles.use_denoising = True

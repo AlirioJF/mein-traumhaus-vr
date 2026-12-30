@@ -1,25 +1,204 @@
 {
-  "zona": "salon",
-  "titulo": "Salón con kiva",
-  "caja_zona": [[-3.35, 0.45, -0.05], [3.45, 7.15, 3.06]],
-  "caja_paseo": [[-2.45, 1.0], [2.6, 6.65]],
-  "caja_vecinos": [[-9.0, -8.0, -0.6], [9.0, 8.0, 7.6]],
-  "semilla": [0.2, 4.6],
-  "altura_libre": 1.9,
-  "radio_cuerpo": 0.17,
-  "alturas_ojo": [0.35, 0.8, 1.2, 1.6, 1.9],
-  "corte_m": 1.25,
-  "rayos": 3000000,
-  "excluir": ["Terreno", "Cesped", "LIB_", "grass", "shrub", "V6_Permacultura"],
-  "reparaciones": {},
-  "suelo": {"objetos": ["Suelo_Madera_Salon"], "z_max": 0.03},
-  "atlas": {
-    "suelo":    {"albedo": 4096, "luz": 1024},
-    "obra":     {"albedo": 4096, "luz": 2048},
-    "muebles":  {"albedo": 4096, "luz": 2048, "muestras": 18},
-    "vecinos":  {"albedo": 4096, "luz": 1024, "muestras": 24, "margen_px": 1.5}
+ "zona": "salon",
+ "titulo": "Salón, pabellón e invernaderos",
+ "caja_zona": [
+  [
+   -8.3,
+   -5.35,
+   -0.06
+  ],
+  [
+   8.3,
+   7.15,
+   3.06
+  ]
+ ],
+ "caja_paseo": [
+  [
+   -7.9,
+   -4.6
+  ],
+  [
+   7.9,
+   10.6
+  ]
+ ],
+ "paseos": [
+  [
+   [
+    -2.45,
+    1.0
+   ],
+   [
+    2.95,
+    6.65
+   ]
+  ],
+  [
+   [
+    -7.9,
+    -4.6
+   ],
+   [
+    7.9,
+    1.05
+   ]
+  ],
+  [
+   [
+    -2.6,
+    6.4
+   ],
+   [
+    -1.5,
+    7.2
+   ]
+  ],
+  [
+   [
+    -3.8,
+    7.0
+   ],
+   [
+    -0.3,
+    10.6
+   ]
+  ]
+ ],
+ "caja_vecinos": [
+  [
+   -15.0,
+   -16.0,
+   -2.3
+  ],
+  [
+   15.0,
+   11.0,
+   9.3
+  ]
+ ],
+ "semilla": [
+  0.2,
+  4.0
+ ],
+ "altura_libre": 1.9,
+ "radio_cuerpo": 0.17,
+ "alturas_ojo": [
+  0.35,
+  0.8,
+  1.2,
+  1.6,
+  1.9
+ ],
+ "corte_m": 1.25,
+ "rayos": 5000000,
+ "excluir": [
+  "Terreno_Lejano",
+  "LIB_",
+  "grass",
+  "V6_Permacultura",
+  "V7_Arb",
+  "V9_FV",
+  "FV_",
+  "Colector_"
+ ],
+ "plantas_extra": [
+  "V11_Mango",
+  "V11_Aguacate",
+  "V11_Banano",
+  "V11_Papaya",
+  "V11_Tabaco",
+  "V10_Tomate",
+  "V14_Raices_V11"
+ ],
+ "triangulos_planta": [
+  700,
+  350,
+  11000
+ ],
+ "reparaciones": {},
+ "ocultar_panorama": [
+  "FV_",
+  "Pararrayos",
+  "Colector_"
+ ],
+ "terreno": [
+  "V2_Terreno_Talud"
+ ],
+ "suelo": {
+  "objetos": [
+   "Suelo_Madera_Salon"
+  ],
+  "z_max": 0.03
+ },
+ "y_jardin": 0.6,
+ "atlas": {
+  "suelo": {
+   "albedo": 4096,
+   "luz": 1024
   },
-  "muestras_luz": 22,
-  "panorama": {"centro": [0.0, 1.0, 1.6], "ancho": 3072},
-  "inicio": {"pos": [0.0, 1.35], "mirar": [1.6, 5.4]}
+  "obra": {
+   "albedo": 4096,
+   "luz": 2048,
+   "muestras": 20
+  },
+  "cerca": {
+   "albedo": 4096,
+   "luz": 2048,
+   "muestras": 22,
+   "margen_luz": 6
+  },
+  "muebles": {
+   "albedo": 4096,
+   "luz": 2048,
+   "muestras": 18,
+   "margen_luz": 5
+  },
+  "jardin": {
+   "albedo": 4096,
+   "luz": 2048,
+   "muestras": 18
+  },
+  "terreno": {
+   "albedo": 4096,
+   "luz": 1024,
+   "muestras": 12,
+   "margen_px": 2
+  },
+  "vecinos": {
+   "albedo": 4096,
+   "luz": 1024,
+   "muestras": 20,
+   "margen_px": 1.5
+  }
+ },
+ "muestras_luz": 20,
+ "panorama": {
+  "centro": [
+   0.0,
+   -1.0,
+   1.6
+  ],
+  "ancho": 3072
+ },
+ "inicio": {
+  "pos": [
+   0.0,
+   1.35
+  ],
+  "mirar": [
+   1.6,
+   5.4
+  ]
+ },
+ "cerca": [
+  "V15_Kiva",
+  "V15_Banco",
+  "V15_Colchoneta",
+  "V15_Cojin",
+  "V15_Registro",
+  "V11_Sofa",
+  "V11_Butaca_A",
+  "V12_Butaca_B"
+ ]
 }

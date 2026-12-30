@@ -30,7 +30,7 @@ if EXTRA and EXTRA[0].endswith(".blend"):
 ESC, ZONA = bpy.context.scene, CFG["zona"]
 configurar_cycles(CFG["muestras_luz"])
 bk = ESC.render.bake
-bk.margin, bk.margin_type, bk.use_clear = 8, "EXTEND", True
+bk.margin, bk.margin_type, bk.use_clear = 16, "EXTEND", True
 
 # El vidrio no debe tapar el sol: Cycles sin cáusticas lo trata como opaco para la luz
 # directa. Se vuelve invisible para sombras y rebotes difusos (sigue viéndose en cámara).
@@ -77,7 +77,7 @@ def hornear(obj, filtro, muestras, objetivo="IMAGE_TEXTURES"):
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
     ESC.cycles.samples = muestras
-    bpy.ops.object.bake(type="DIFFUSE", pass_filter=filtro, target=objetivo, margin=8, use_clear=True)
+    bpy.ops.object.bake(type="DIFFUSE", pass_filter=filtro, target=objetivo, margin=16, use_clear=True)
 
 
 LUZ = {"DIRECT", "INDIRECT"}

@@ -3,7 +3,7 @@
  * @author Alirio Jiménez Franco · código asistido por Claude (Anthropic) · MIT
  */
 import * as THREE from 'three';
-import { ETIQUETAS } from './config.js';
+import { ETIQUETAS, HUMERO } from './config.js';
 
 /** @param {string[]} lineas  @param {number} alto altura de cada línea en metros */
 export function cartel(lineas, alto = 0.07) {
@@ -32,4 +32,16 @@ export function etiquetas() {
   }
   g.visible = false;
   return g;
+}
+
+/** Circuito de humos de la kiva: naranja donde sale del fuego, azul donde ya cedió el calor. */
+export function humero() {
+  const c = new THREE.CatmullRomCurve3(HUMERO.map(([x, y, z]) => new THREE.Vector3(x, z, -y)), false, 'catmullrom', 0.3);
+  const g = new THREE.TubeGeometry(c, 220, 0.035, 8), n = g.attributes.uv.count, col = new Float32Array(n * 3);
+  const a = new THREE.Color(0xff7a2a), b = new THREE.Color(0x6fa8c9), t = new THREE.Color();
+  for (let i = 0; i < n; i++) { t.lerpColors(a, b, g.attributes.uv.getX(i)); t.toArray(col, i * 3); }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, depthTest: false, transparent: true, opacity: 0.75 }));
+  m.renderOrder = 28;
+  return m;
 }
