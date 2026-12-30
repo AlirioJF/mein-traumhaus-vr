@@ -130,6 +130,19 @@ if (solo !== 'pantalla') {
   const a1 = await ang(), c2 = await cabeza();
   comprobar('giro de 30° a la derecha, una sola vez', Math.abs(a1 - a0 + Math.PI / 6) < 1e-3, `${((a1 - a0) * 57.3).toFixed(1)}°`);
   comprobar('el giro no desplaza la cabeza', Math.hypot(c2[0] - c1[0], c2[2] - c1[2]) < 0.01);
+  // Cinta: la mira debe verse antes de pulsar y la línea debe llegar a la superficie.
+  await pg.evaluate(() => { casa.cinta.alternar(); const m = gafas.controllers.right; m.position.set(0.2, 1.4, -0.3); m.quaternion.set(0, 0, 0, 1); });
+  await cuadros(6);
+  const mira = await pg.evaluate(() => { const g = casa.loco.mandos.find((m) => m.lado === 'right');
+    return { v: casa.cinta.mira.visible, l: g.linea.scale.z, h: casa.cinta.impacto?.distance }; });
+  comprobar('cinta: mira visible sin pulsar', mira.v);
+  comprobar('cinta: la línea llega a la superficie', Math.abs(mira.l - mira.h) < 0.02, `${mira.l.toFixed(2)} m`);
+  await pg.screenshot({ path: join(CAPT, 'vr_mira.png') });
+  await pg.evaluate(() => gafas.controllers.right.updateButtonValue('trigger', 1)); await cuadros(4);
+  await pg.evaluate(() => { gafas.controllers.right.updateButtonValue('trigger', 0); gafas.controllers.right.quaternion.set(-0.12, 0.17, 0, 0.978); }); await cuadros(6);
+  comprobar('cinta: distancia en vivo tras el primer punto', await pg.evaluate(() => casa.cinta.lectura.visible), await pg.evaluate(() => casa.cinta.lectura.texto));
+  await pg.screenshot({ path: join(CAPT, 'vr_mira2.png') });
+  await pg.evaluate(() => casa.cinta.alternar());
   // Menú de la muñeca.
   await pg.evaluate(() => { const m = gafas.controllers.left; m.position.set(0.1, 1.35, -0.3); m.quaternion.set(0, 0, 0, 1); });
   await cuadros(4);

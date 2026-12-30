@@ -62,7 +62,7 @@ async function iniciar() {
   const alternarCinta = () => {
     const a = cinta.alternar();
     $('b-cinta').setAttribute('aria-pressed', a);
-    if (a) avisar('Marca dos puntos sobre cualquier superficie.');
+    if (a) avisar('Apunta: el aro muestra dónde caerá la marca. Marca dos puntos.');
   };
   const alternarCarteles = () => { carteles.visible = !carteles.visible; $('b-datos').setAttribute('aria-pressed', carteles.visible); };
   const viajar = (p) => {
@@ -85,7 +85,7 @@ async function iniciar() {
   ]);
   const pantalla = new ControlesPantalla($('lienzo'), camara, rig, paso, cinta);
   loco = new LocomocionVR(renderer, rig, camara, paso, { menu, cinta });
-  escena.add(cinta.grupo, carteles, ...loco.objetos);
+  escena.add(...cinta.objetos, carteles, ...loco.objetos);
 
   poner('dia', true);
   viajar(PUNTOS[0]);

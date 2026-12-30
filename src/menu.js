@@ -52,14 +52,19 @@ export class Menu {
     this.textura.needsUpdate = true;
   }
 
-  /** Lanza un rayo desde el mando. Devuelve true si tocó el menú (y consume la pulsación). */
-  pulsar(rayo) {
-    if (!this.malla.visible || !this.malla.parent) return false;
+  /** Punto del menú que señala el mando, o null. */
+  toca(rayo) {
+    if (!this.malla.visible || !this.malla.parent) return null;
     // El rayo de la propia mano que sostiene el menú no cuenta.
-    for (let p = this.malla.parent; p; p = p.parent) if (p === rayo) return false;
+    for (let p = this.malla.parent; p; p = p.parent) if (p === rayo) return null;
     rayo.getWorldPosition(_r.ray.origin);
     _r.ray.direction.set(0, 0, -1).applyQuaternion(rayo.getWorldQuaternion(_q));
-    const h = _r.intersectObject(this.malla)[0];
+    return _r.intersectObject(this.malla)[0] ?? null;
+  }
+
+  /** Lanza un rayo desde el mando. Devuelve true si tocó el menú (y consume la pulsación). */
+  pulsar(rayo) {
+    const h = this.toca(rayo);
     if (!h) return false;
     const x = h.uv.x * AN, y = (1 - h.uv.y) * AL;
     const z = this.zonas.find(([a, b, w, k]) => x >= a && x <= a + w && y >= b && y <= b + k);

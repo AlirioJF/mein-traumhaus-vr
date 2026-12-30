@@ -125,7 +125,7 @@ function paisaje(textura, escala, centro) {
       precision highp float; uniform sampler2D tP; uniform vec3 uNatural; uniform float uEsc; varying vec3 vD; ${TONO}
       void main() {
         vec3 d = normalize(vD);
-        vec2 u = vec2(atan(d.x, -d.z) / 6.2831853 + 0.5, asin(clamp(d.y, -1.0, 1.0)) / 3.14159265 + 0.5);
+        vec2 u = vec2(atan(d.x, -d.z) / 6.2831853 + 0.5, 0.5 - asin(clamp(d.y, -1.0, 1.0)) / 3.14159265); // KTX2: fila 0 = cielo
         vec3 c = textureLod(tP, u, 0.0).rgb; // LOD fijo: evita la costura en ±180°
         gl_FragColor = vec4(tono(c * c * uEsc * uNatural), 1.0);
       }`,

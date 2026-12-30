@@ -178,6 +178,17 @@ export class LocomocionVR {
     }
     if (this.apuntando) this.#trazar(this.apuntando);
 
+    // Con la cinta activa, la línea del mando derecho llega hasta la superficie que señala.
+    const libre = this.mandos.filter((m) => m.fuente);
+    const guia = libre.find((m) => m.lado === 'right') ?? libre[0];
+    for (const m of this.mandos) m.linea.scale.z = 0.25;
+    if (this.ui.cinta.activa && guia) {
+      const enMenu = this.ui.menu.toca(guia.rayo);
+      const d = enMenu ? null : this.ui.cinta.apuntar(guia.rayo, this.camara, dt);
+      if (enMenu) this.ui.cinta.ocultarMira();
+      guia.linea.scale.z = d ?? (enMenu ? 0.25 : 3);
+    }
+
     // Si alguien camina físicamente fuera de la sala, la imagen se funde a negro.
     this.camara.getWorldPosition(_p);
     const fuera = this.paso.cercana(_p.x, _p.z, 1.1) ? 0 : 0.85;

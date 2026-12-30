@@ -17,6 +17,7 @@ export class ControlesPantalla {
     let ini = null;
     lienzo.addEventListener('pointerdown', (e) => { ini = [e.clientX, e.clientY, 0]; lienzo.setPointerCapture(e.pointerId); });
     lienzo.addEventListener('pointermove', (e) => {
+      this.raton = e;
       if (!ini) return;
       const dx = e.clientX - ini[0], dy = e.clientY - ini[1];
       ini = [e.clientX, e.clientY, ini[2] + Math.abs(dx) + Math.abs(dy)];
@@ -31,10 +32,14 @@ export class ControlesPantalla {
     addEventListener('blur', () => this.teclas.clear());
   }
 
-  #tocar(e) {
+  #apuntar(e) {
     const r = this.lienzo.getBoundingClientRect();
     this.rayo.setFromCamera(new THREE.Vector2(
       ((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), this.camara);
+  }
+
+  #tocar(e) {
+    this.#apuntar(e);
     if (this.cinta.activa) { this.cinta.marcar(this.rayo); return; }
     const p = this.rayo.ray.intersectPlane(SUELO, new THREE.Vector3());
     this.meta = p && this.paso.cercana(p.x, p.z, 0.8);
@@ -59,5 +64,10 @@ export class ControlesPantalla {
     }
     this.camara.position.set(0, ALTURA_OJOS_2D, 0);
     this.camara.rotation.set(this.cabeceo, this.giro, 0, 'YXZ');
+    if (this.cinta.activa && this.raton) {
+      this.camara.updateMatrixWorld(true);
+      this.#apuntar(this.raton);
+      this.cinta.apuntar(this.rayo, this.camara, dt);
+    }
   }
 }
