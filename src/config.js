@@ -3,8 +3,12 @@
  * @author Alirio Jiménez Franco (diseño y dirección) · código asistido por Claude (Anthropic)
  * @license MIT
  */
-export const ZONA = 'salon';
-export const RUTA = `assets/${ZONA}/`;
+/**
+ * Zonas horneadas. Solo se dibuja una a la vez: la que contiene el suelo que se pisa.
+ * En las puertas y en la torre los mapas se solapan y el cambio no se nota.
+ * La primera se carga antes de empezar; las demás, con la visita ya en marcha.
+ */
+export const ZONAS = { baja: 'assets/baja/', alta: 'assets/alta/', exterior: 'assets/exterior/' };
 
 /** Peso de cada mapa de luz y tinte de la luz natural. La luz es aditiva: basta sumar. */
 export const AMBIENTES = {
@@ -19,16 +23,32 @@ export const ALTURA_OJOS_2D = 1.62;     // m, solo fuera de VR
 export const HERCIOS = 72;              // frecuencia pedida a las gafas
 
 /**
- * Puntos de vista del menú. Coordenadas de Blender (x este, y norte), en metros.
- * La página las convierte a three.js con (x, 0, -y).
+ * Puntos de vista del menú. Coordenadas de Blender (x este, y norte, z altura), en metros.
+ * La página las convierte a three.js con (x, z, -y).
  */
+const p = (nombre, zona, x, y, z, hx, hy) => ({ nombre, zona, pos: [x, y], z, mirar: [hx, hy] });
 export const PUNTOS = [
-  { nombre: 'Entrada',     pos: [0.0, 1.35],   mirar: [1.6, 5.4] },
-  { nombre: 'Kiva',        pos: [0.2, 4.4],    mirar: [2.5, 6.2] },
-  { nombre: 'Pabellón',    pos: [0.0, 0.3],    mirar: [0.0, -4.0] },
-  { nombre: 'Estanque',    pos: [-1.5, -2.3],  mirar: [0.9, -3.7] },
-  { nombre: 'Invernadero', pos: [3.6, -0.35],  mirar: [7.0, -1.9] },
-  { nombre: 'Torre',       pos: [-2.0, 5.6],   mirar: [-2.0, 9.0] },
+  p('Salón', 'baja', 0.0, 1.35, 0, 1.6, 5.4),
+  p('Kiva', 'baja', 0.2, 4.4, 0, 2.5, 6.2),
+  p('Pabellón', 'baja', 0.0, 0.3, 0, 0.0, -4.0),
+  p('Cocina', 'baja', -3.2, 3.9, 0, -6.0, 2.6),
+  p('Dormitorio', 'baja', 4.7, 1.9, 0, 5.4, 5.0),
+  p('Baño bajo', 'baja', 8.7, 1.2, 0, 8.2, 4.0),
+  p('Lavandería', 'baja', -8.2, 2.6, 0, -9.6, 4.0),
+  p('Garaje', 'baja', -11.2, 0.9, 0, -14.5, -1.5),
+  p('Escalera', 'baja', -2.4, 7.6, 0, -1.0, 9.4),
+  p('Suite', 'alta', 1.4, 4.9, 3.386, 5.2, 4.4),
+  p('Baño alto', 'alta', -1.2, 3.8, 3.386, -4.2, 3.2),
+  p('Niño', 'alta', -6.6, 4.3, 3.386, -9.0, 3.2),
+  p('Balcón suite', 'alta', 3.6, 1.4, 3.4, 1.0, -6.0),
+  p('Balcón niño', 'alta', -7.6, 1.3, 3.4, -9.0, -8.0),
+  p('Observatorio', 'alta', -1.7, 7.7, 6.6, -1.2, 10.4),
+  p('Piscina', 'exterior', 0.6, -15.2, -1.1, 0.0, -4.0),
+  p('Quiosco', 'exterior', -11.4, -6.4, 0, -18.0, -11.5),
+  p('Horno', 'exterior', -9.4, -12.6, 0, -12.4, -15.2),
+  p('Huerta', 'exterior', -15.6, -20.6, -1.4, -20.0, -18.0),
+  p('Estancia', 'exterior', 14.4, -7.6, -0.4, 18.5, -11.0),
+  p('Patio este', 'exterior', 11.4, -2.4, 0, 12.8, 0.5),
 ];
 
 /** Etiquetas de ingeniería: resultados del predimensionado V12/V13 (no son cálculo oficial). */

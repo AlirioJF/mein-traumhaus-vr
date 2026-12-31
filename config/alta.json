@@ -1,0 +1,290 @@
+{
+ "altura_libre": 1.9,
+ "radio_cuerpo": 0.17,
+ "alturas_ojo": [
+  0.35,
+  0.8,
+  1.2,
+  1.6,
+  1.9
+ ],
+ "corte_m": 1.25,
+ "rayos": 5000000,
+ "sin_uv": [
+  "V12_Alf",
+  "V9_Alfombra",
+  "V11_Alf_Rellano"
+ ],
+ "plantas_extra": [
+  "V11_Mango",
+  "V11_Aguacate",
+  "V11_Banano",
+  "V11_Papaya",
+  "V11_Tabaco",
+  "V10_Tomate",
+  "V14_Raices_V11"
+ ],
+ "triangulos_planta": [
+  700,
+  250,
+  9000
+ ],
+ "max_triangulos": 3000,
+ "reparaciones": {},
+ "muestras_luz": 20,
+ "y_jardin": -99,
+ "suelo": {
+  "objetos": [
+   "PA_Forjado",
+   "V9N_PA_Forjado",
+   "V12_B_Suelo"
+  ],
+  "z_max": 9
+ },
+ "zona": "alta",
+ "titulo": "Torre, planta alta y observatorio",
+ "celda": 0.05,
+ "caja_zona": [
+  [
+   -11.2,
+   1.4,
+   -0.06
+  ],
+  [
+   7.6,
+   10.95,
+   9.3
+  ]
+ ],
+ "caja_vecinos": [
+  [
+   -20,
+   -20,
+   -2.3
+  ],
+  [
+   20,
+   20,
+   11.3
+  ]
+ ],
+ "caja_paseo": [
+  [
+   -10.95,
+   -0.1
+  ],
+  [
+   7.4,
+   10.7
+  ]
+ ],
+ "paseos": [
+  [
+   [
+    -3.8,
+    6.95,
+    -0.1
+   ],
+   [
+    -0.3,
+    10.7,
+    7.0
+   ]
+  ],
+  [
+   [
+    -10.95,
+    -0.1,
+    3.3
+   ],
+   [
+    7.4,
+    7.6,
+    3.6
+   ]
+  ]
+ ],
+ "escaleras": [
+  [
+   [
+    -3.8,
+    7,
+    -0.1
+   ],
+   [
+    -0.3,
+    10.7,
+    7
+   ]
+  ]
+ ],
+ "semilla": [
+  -2.04,
+  7.6,
+  0
+ ],
+ "excluir": [
+  "Terreno_Lejano",
+  "LIB_",
+  "grass",
+  "V6_Permacultura",
+  "V7_Arb"
+ ],
+ "ocultar_panorama": [],
+ "terreno": [
+  "V2_Terreno_Talud"
+ ],
+ "reglas": [
+  {
+   "atlas": "torre",
+   "caja": [
+    [
+     -4.2,
+     6.97,
+     -0.1
+    ],
+    [
+     0.1,
+     10.95,
+     11.2
+    ]
+   ]
+  },
+  {
+   "atlas": "obra",
+   "caja": [
+    [
+     -11.2,
+     1.4,
+     3.3
+    ],
+    [
+     7.6,
+     7.8,
+     6.7
+    ]
+   ],
+   "lado_min": 2.45
+  },
+  {
+   "atlas": "suite",
+   "caja": [
+    [
+     -0.75,
+     1.4,
+     3.3
+    ],
+    [
+     7.6,
+     7.8,
+     6.7
+    ]
+   ]
+  },
+  {
+   "atlas": "bano",
+   "caja": [
+    [
+     -5.66,
+     1.4,
+     3.3
+    ],
+    [
+     -0.75,
+     7.8,
+     6.7
+    ]
+   ]
+  },
+  {
+   "atlas": "nino",
+   "caja": [
+    [
+     -11.2,
+     1.4,
+     3.3
+    ],
+    [
+     -5.66,
+     7.8,
+     6.7
+    ]
+   ]
+  },
+  {
+   "atlas": "cubierta",
+   "caja": [
+    [
+     -18,
+     -6,
+     2.6
+    ],
+    [
+     14,
+     10,
+     8.5
+    ]
+   ]
+  }
+ ],
+ "atlas": {
+  "suelo": {
+   "albedo": 4096,
+   "luz": 1024,
+   "muestras": 18
+  },
+  "obra": {
+   "albedo": 4096,
+   "luz": 2048,
+   "muestras": 18
+  },
+  "suite": {
+   "albedo": 4096,
+   "luz": 2048,
+   "muestras": 18,
+   "margen_luz": 5
+  },
+  "bano": {
+   "albedo": 3072,
+   "luz": 2048,
+   "muestras": 18,
+   "margen_luz": 5
+  },
+  "nino": {
+   "albedo": 3072,
+   "luz": 2048,
+   "muestras": 18,
+   "margen_luz": 5
+  },
+  "torre": {
+   "albedo": 3072,
+   "luz": 2048,
+   "muestras": 18
+  },
+  "cubierta": {
+   "albedo": 4096,
+   "luz": 1024,
+   "muestras": 18,
+   "margen_px": 3
+  },
+  "terreno": {
+   "albedo": 2048,
+   "luz": 1024,
+   "muestras": 12
+  },
+  "vecinos": {
+   "albedo": 3072,
+   "luz": 1024,
+   "muestras": 18,
+   "margen_px": 2
+  }
+ },
+ "panorama": {
+  "centro": [
+   -1.5,
+   4,
+   5
+  ],
+  "ancho": 3072
+ }
+}

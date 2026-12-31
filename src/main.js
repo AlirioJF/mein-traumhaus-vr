@@ -6,8 +6,8 @@
  * @license MIT
  */
 import * as THREE from 'three';
-import { AMBIENTES, HERCIOS, PUNTOS } from './config.js';
-import { ambiente, animarAmbiente, cargarZona } from './zona.js';
+import { AMBIENTES, HERCIOS, PUNTOS, ZONAS } from './config.js';
+import { adaptar, ambiente, animarAmbiente, cargarZona, prestar } from './zona.js';
 import { Paso } from './paso.js';
 import { ControlesPantalla } from './pantalla.js';
 import { LocomocionVR } from './vr.js';
@@ -45,12 +45,16 @@ medir();
 
 // --- Arranque ----------------------------------------------------------------
 async function iniciar() {
-  const { grupo, paso: datos, solidos } = await cargarZona(renderer, (f) => {
+  const baja = await cargarZona(renderer, ZONAS.baja, (f) => {
     $('carga').firstElementChild.style.width = `${f * 100}%`;
     $('carga').setAttribute('aria-valuenow', Math.round(f * 100));
   });
-  escena.add(grupo);
-  const paso = new Paso(datos);
+  escena.add(baja.grupo);
+  const zonas = { baja };
+  let zona = 'baja';
+  const paso = new Paso();
+  paso.agregar('baja', baja.paso);
+  const solidos = [...baja.solidos]; // superficies de la zona visible: cinta métrica y toques
   const cinta = new Cinta(solidos);
   const carteles = etiquetas();
   carteles.add(humero());
@@ -66,9 +70,23 @@ async function iniciar() {
     if (a) avisar('Apunta: el aro muestra dónde caerá la marca. Marca dos puntos.');
   };
   const alternarCarteles = () => { carteles.visible = !carteles.visible; $('b-datos').setAttribute('aria-pressed', carteles.visible); };
+  /** Muestra la zona a la que pertenece el suelo que se pisa y oculta las demás. */
+  const mostrar = (n) => {
+    if (n === zona || !zonas[n]) return;
+    zonas[zona].grupo.visible = false; zonas[n].grupo.visible = true;
+    zona = n;
+    solidos.splice(0, solidos.length, ...zonas[n].solidos);
+    carteles.planta(n);
+    loco.fuera = pantalla.fuera = n === 'exterior';
+    adaptar(n === 'exterior');
+    $('lugar').value = '';
+  };
   const viajar = (p) => {
-    const [x, y] = p.pos, [hx, hy] = p.mirar, c = paso.cercana(x, -y, 1.5) ?? { x, z: -y };
-    (renderer.xr.isPresenting ? loco : pantalla).irA(c.x, c.z, hx, -hy);
+    const alto = p.z ?? 0;
+    if (!zonas[p.zona]) { avisar('Esa parte aún se está cargando.'); return; }
+    const [x, y] = p.pos, [hx, hy] = p.mirar, c = paso.cercana(x, -y, 1.5, alto) ?? { x, y: alto, z: -y };
+    (renderer.xr.isPresenting ? loco : pantalla).irA(c.x, c.z, hx, -hy, c.y);
+    mostrar(p.zona);
   };
 
   const panelVR = crearPanel();
@@ -76,8 +94,7 @@ async function iniciar() {
   const menu = new Menu([
     Object.keys(AMBIENTES).map((n) => ({ texto: () => ({ dia: 'Día', atardecer: 'Atardecer', noche: 'Noche' })[n],
       activo: () => actual === n, accion: () => poner(n) })),
-    PUNTOS.slice(0, 3).map((p) => ({ texto: () => p.nombre, accion: () => viajar(p) })),
-    PUNTOS.slice(3, 6).map((p) => ({ texto: () => p.nombre, accion: () => viajar(p) })),
+    ...[0, 3, 6, 9, 12, 15, 18].map((i) => PUNTOS.slice(i, i + 3).map((p) => ({ texto: () => p.nombre, accion: () => viajar(p) }))),
     [{ texto: () => 'Cinta métrica', activo: () => cinta.activa, accion: alternarCinta },
       { texto: () => 'Ingeniería', activo: () => carteles.visible, accion: alternarCarteles }],
     [{ texto: () => 'Avance suave', activo: () => !!loco?.suave, accion: () => { loco.suave = !loco.suave; } },
@@ -95,6 +112,13 @@ async function iniciar() {
   document.querySelectorAll('[data-ambiente]').forEach((b) => b.addEventListener('click', () => { poner(b.dataset.ambiente); menu.pintar(); }));
   $('b-cinta').addEventListener('click', alternarCinta);
   $('b-datos').addEventListener('click', alternarCarteles);
+  const ROTULOS = { baja: 'Planta baja', alta: 'Planta alta', exterior: 'Jardín' };
+  for (const [z, rotulo] of Object.entries(ROTULOS)) {
+    const g = Object.assign(document.createElement('optgroup'), { label: rotulo, id: `lugar-${z}`, disabled: z !== 'baja' });
+    PUNTOS.forEach((p, i) => { if (p.zona === z) g.append(new Option(p.nombre, i)); });
+    $('lugar').append(g);
+  }
+  $('lugar').addEventListener('change', (e) => { if (e.target.value !== '') viajar(PUNTOS[+e.target.value]); e.target.blur(); });
   const explorar = () => { $('portada').hidden = true; $('barra').hidden = false; avisar('Arrastra para mirar. Toca el suelo para caminar.'); };
   $('entrar-2d').addEventListener('click', explorar);
   addEventListener('keydown', (e) => { if (e.code === 'KeyP') $('panel').hidden = !$('panel').hidden; });
@@ -104,13 +128,16 @@ async function iniciar() {
   $('acciones').hidden = false;
 
   // --- Bucle ---
-  const reloj = new THREE.Timer();
+  const reloj = new THREE.Timer(), pies = new THREE.Vector3();
   const med = { n: 0, t: 0, peor: 0 };
   renderer.setAnimationLoop((t) => {
     reloj.update(t);
     const crudo = reloj.getDelta(), dt = Math.min(crudo, 0.1);
     animarAmbiente(dt);
-    if (renderer.xr.isPresenting) loco.actualizar(dt); else pantalla.actualizar(dt);
+    const quien = renderer.xr.isPresenting ? loco : pantalla;
+    quien.actualizar(dt);
+    if (renderer.xr.isPresenting) camara.getWorldPosition(pies); else pies.copy(rig.position);
+    mostrar(paso.zona(pies.x, pies.z, quien.piso, zona));
     renderer.info.reset();
     renderer.render(escena, camara);
     med.n++; med.t += crudo; med.peor = Math.max(med.peor, crudo);
@@ -124,8 +151,26 @@ async function iniciar() {
     }
   });
   // Acceso para las pruebas automáticas (carpeta pruebas/).
-  window.casa = { renderer, escena, camara, rig, paso, cinta, loco, menu, pantalla, poner, viajar, carteles, PUNTOS, THREE };
+  window.casa = { get zona() { return zona; }, zonas, renderer, escena, camara, rig, paso, cinta, loco, menu, pantalla, poner, viajar, adaptar, carteles, PUNTOS, THREE };
   document.documentElement.dataset.listo = '1';
+
+  // --- Las demás zonas se descargan con la visita ya empezada ---
+  for (const n of Object.keys(ZONAS).slice(1)) {
+    try {
+      const z = await cargarZona(renderer, ZONAS[n]);
+      z.grupo.visible = false;
+      // Las texturas se suben de una en una para no provocar un tirón al cambiar de zona.
+      for (const t of z.texturas) { renderer.initTexture(t); await new Promise((ok) => setTimeout(ok, 60)); }
+      await renderer.compileAsync(z.grupo, camara, escena);
+      escena.add(z.grupo);
+      zonas[n] = z;
+      if (zonas.alta && zonas.exterior) prestar(zonas.alta, zonas.exterior);
+      paso.agregar(n, z.paso);
+      $(`lugar-${n}`).disabled = false;
+      avisar(n === 'alta' ? 'La planta alta está lista: sube por la torre.' : 'El jardín está listo: ya puedes salir.');
+      document.documentElement.dataset[n] = '1';
+    } catch (e) { console.error(e); avisar(`No se pudo cargar una parte de la casa (${n}). El resto sigue disponible.`, 8000); }
+  }
 }
 
 /** Comprueba el soporte de VR y conecta los botones. Devuelve el texto de estado. */

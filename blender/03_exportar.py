@@ -9,16 +9,22 @@ Autor: Alirio Jiménez Franco · código asistido por Claude (Anthropic) · MIT
   * Renderiza el paisaje exterior como panorama de 360°.
 La compresión final (KTX2 + Meshopt) la hace herramientas/empaquetar.mjs.
 
-Uso: blender -b trabajo/salon_luz.blend -P blender/03_exportar.py -- config/salon.json trabajo
+Uso: blender -b trabajo/baja_luz.blend -P blender/03_exportar.py -- config/baja.json trabajo
 """
 import json
 import math
 import os
+import shutil
 import struct
 import sys
 
 import bpy
 import numpy as np
+from PIL import Image, ImageDraw
+from scipy import ndimage
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from comun import argumentos, configurar_cycles, emision, principled  # noqa: E402
@@ -104,6 +110,85 @@ def limpiar(rgb):
     return sal if sal.any() else rgb
 
 
+def reparar_caras(o, mapas, radio=.5):
+    """Aclara los triángulos que salieron negros por tener la normal hacia dentro.
+
+    Algunas piezas vienen de operaciones booleanas y mezclan caras del derecho y del revés: las del
+    revés se hornean mirando al interior del muro y quedan sin ninguna luz. Reciben la de las caras
+    iluminadas más próximas y de orientación parecida; si no hay, se quedan como están.
+    """
+    m = o.data
+    m.calc_loop_triangles()
+    n = len(m.loop_triangles)
+    lt = np.empty(n * 3, np.int32)
+    m.loop_triangles.foreach_get("loops", lt)
+    lv = np.empty(len(m.loops), np.int32)
+    m.loops.foreach_get("vertex_index", lv)
+    co = matriz(m.vertices, "co", len(m.vertices), 3)[lv[lt]].reshape(-1, 3, 3)
+    uv = matriz(m.uv_layers["UV_ATLAS"].uv, "vector", len(m.loops), 2)[lt].reshape(-1, 3, 2)
+    nor = np.cross(co[:, 1] - co[:, 0], co[:, 2] - co[:, 0])
+    nor /= np.maximum(np.linalg.norm(nor, axis=1), 1e-12)[:, None]
+    cen, h, w = co.mean(1), *mapas[0].shape[:2]
+    pes = np.array([[1, 1, 1], [4, 1, 1], [1, 4, 1], [1, 1, 4]], np.float32)
+    pes /= pes.sum(1)[:, None]
+    q = np.einsum("kv,tvc->tkc", pes, uv)  # cuatro muestras por triángulo
+    fi, ci = np.clip((q[..., 1] * h).astype(int), 0, h - 1), np.clip((q[..., 0] * w).astype(int), 0, w - 1)
+    luz = [a[fi, ci].mean(1) for a in mapas]
+    negra = (luz[0].max(1) < 2e-3) & (luz[1].max(1) < 2e-2)
+    clara = np.flatnonzero(luz[0].max(1) > 2e-2)
+    if not negra.any() or not len(clara):
+        return
+    d, v = cKDTree(cen[clara]).query(cen[negra], k=32, distance_upper_bound=radio)
+    ok = np.isfinite(d)
+    v = clara[np.where(ok, v, 0)]
+    peso = np.where(ok, np.abs(np.einsum("tkc,tc->tk", nor[v], nor[negra])) > (.8 if radio < 1 else 0 if o.name == "VR_terreno" else .6), 0) / (d + .02)
+    peso = np.nan_to_num(peso, posinf=0)
+    suma, caras = peso.sum(1), np.flatnonzero(negra)
+    # Dentro de casa una vecina suelta puede engañar: se piden tres.
+    sirve = (peso > 0).sum(1) >= (3 if radio < 1 else 1)
+    mapa = Image.new("I", (w, h), 0)
+    lapiz = ImageDraw.Draw(mapa)
+    for k in np.flatnonzero(sirve):
+        pts = [(float(x * w - .5), float(y * h - .5)) for x, y in uv[caras[k]]]
+        lapiz.polygon(pts, fill=int(k) + 1, outline=int(k) + 1)
+    mapa = np.asarray(mapa)
+    donde = mapa > 0
+    for a, l in zip(mapas, luz):
+        nueva = np.einsum("tk,tkc->tc", peso, l[v]) / np.maximum(suma, 1e-9)[:, None]
+        # Solo texeles sin luz, para no tocar a las caras vecinas del atlas.
+        aqui = donde & (a.max(-1) < 2e-2)
+        a[aqui] = nueva[mapa[aqui] - 1]
+    area = np.linalg.norm(np.cross(co[:, 1] - co[:, 0], co[:, 2] - co[:, 0]), axis=1) / 2
+    print("REPARADAS %s: %d caras, %.1f m2" % (o.name, sirve.sum(), area[caras[sirve]].sum()), flush=True)
+
+
+def tapar_manchas(mapas, maximo=2500):
+    """Rellena las manchas negras pequeñas dentro de una superficie iluminada.
+
+    Aparecen donde dos piezas del modelo comparten el mismo plano: el rayo sale de dentro de la otra.
+    """
+    n = mapas[0].max(-1)
+    m, k = ndimage.label((n < 6e-3) & (mapas[1].max(-1) < 3e-2))
+    if not k:
+        return
+    borde = ndimage.grey_dilation(m, 5) * (m == 0)          # texeles claros que tocan cada mancha
+    tam = np.bincount(m.ravel(), minlength=k + 1)
+    claro = np.bincount(borde.ravel(), n.ravel(), minlength=k + 1) / np.maximum(np.bincount(borde.ravel(), minlength=k + 1), 1)
+    vale = (tam < maximo) & (claro > 2e-2)
+    vale[0] = False
+    hueco = ndimage.binary_dilation(vale[m], iterations=2)   # el borde de la mancha también está oscurecido
+    for a in mapas:
+        a[hueco] = rellenar(np.dstack([a, ~hueco]))[hueco]
+    print("MANCHAS", int(vale.sum()), "tapadas", flush=True)
+
+
+def penumbra(rgb):
+    """Luz de relleno para lo que quedó sin hornear: la mitad de la mediana de lo iluminado."""
+    v = rgb.mean(-1)[::4, ::4]
+    v = v[v > 2e-3]
+    return round(float(np.median(v)) * .5, 5) if len(v) else 0.0
+
+
 def codificar_luz(rgb, mascara):
     # Tope de 6: junto a una bombilla la luz llega a 50 y ya se ve blanca; reservar rango
     # para ella dejaría bandas en las zonas en penumbra.
@@ -178,6 +263,32 @@ def triangulos(o, uv=None, normales=False, por_vertice=()):
     return {k: x[prim] for k, x in d.items()}, inv.ravel()
 
 
+def aclarar(d, idx, maximo):
+    """Reduce las plantas a `maximo` triángulos: quita hojas al azar y agranda las que quedan."""
+    I = idx.reshape(-1, 3)
+    if len(I) <= maximo:
+        return d, idx
+    P = d["POSITION"]
+    _, w = np.unique(np.round(P, 4), axis=0, return_inverse=True)
+    w = w.ravel()
+    t = w[I]
+    k, comp = connected_components(coo_matrix((np.ones(2 * len(t)), (np.r_[t[:, 0], t[:, 1]], np.r_[t[:, 1], t[:, 2]])),
+                                              shape=(w.max() + 1,) * 2), directed=False)
+    cv, ct = comp[w], comp[t[:, 0]]
+    n = np.bincount(ct, minlength=k)
+    fijo = n >= 200                                     # troncos y piezas grandes
+    q = (maximo - n[fijo].sum()) / max(1, n[~fijo].sum())
+    queda = fijo | (np.random.default_rng(16).random(k) < q)
+    m = np.bincount(cv, minlength=k)
+    cen = np.stack([np.bincount(cv, P[:, i], minlength=k) for i in range(3)], 1) / np.maximum(m, 1)[:, None]
+    e = np.where(fijo, 1, min(1.45, q ** -.5 * .85))[cv][:, None]
+    d = dict(d, POSITION=(cen[cv] + (P - cen[cv]) * e).astype(np.float32))
+    I = I[queda[ct]]
+    usados, I = np.unique(I, return_inverse=True)
+    print("PLANTAS de %d a %d triángulos" % (len(t), len(I.ravel()) // 3), flush=True)
+    return {a: x[usados] for a, x in d.items()}, I.ravel()
+
+
 def color_medio(entrada, nivel=0):
     """Color representativo de una entrada: si es procedural, la media de sus rampas o mezclas."""
     if not entrada.is_linked or nivel > 6:
@@ -193,7 +304,7 @@ def color_medio(entrada, nivel=0):
 
 
 glb = GLB()
-man = {"zona": ZONA, "titulo": CFG["titulo"], "autor": "Alirio Jiménez Franco", "atlas": {}, "archivos": ["zona.glb", "agx.lut"]}
+man = {"zona": ZONA, "titulo": CFG["titulo"], "autor": "Alirio Jiménez Franco", "atlas": {}, "fondo": {}, "archivos": ["zona.glb", "agx.lut"]}
 
 for g in CFG["atlas"]:
     o = bpy.data.objects.get("VR_" + g)
@@ -202,13 +313,18 @@ for g in CFG["atlas"]:
     base = os.path.join(TRABAJO, "%s_%s_" % (ZONA, g))
     alb = leer(base + "albedo.exr")
     guardar_png(srgb(rellenar(alb)), g + "_albedo")
-    escalas = []
+    escalas, luces_ = [], []
     for pase in ("natural", "lamparas"):
         a = leer(base + pase + ".exr")
-        cod, esc = codificar_luz(limpiar(rellenar(a)), a[..., 3] > .5)
+        luces_.append((pase, np.array(limpiar(rellenar(a))), a[..., 3] > .5))
+    reparar_caras(o, [x[1] for x in luces_], 1.5 if g in ("vecinos", "cubierta", "fachada", "piscina", "huerta", "quiosco", "estancia", "terreno") else .5)
+    tapar_manchas([x[1] for x in luces_])
+    for pase, a, mascara in luces_:
+        cod, esc = codificar_luz(a, mascara)
         guardar_png(cod, "%s_%s" % (g, pase))
         escalas.append(esc)
     man["atlas"][g] = escalas
+    man["fondo"][g] = [penumbra(x[1]) for x in luces_]
     man["archivos"] += ["%s_%s.ktx2" % (g, p) for p in ("albedo", "natural", "lamparas")]
     at, idx = triangulos(o, "UV_ATLAS")
     glb.malla(g, at, idx)
@@ -275,7 +391,21 @@ if p and p.data.color_attributes.get("vr_natural"):
         luces.append(("_" + pase.upper(), np.sqrt(np.clip(c / e, 0, 1))))
         esc.append(round(e, 5))
     man["plantas"] = esc
-    glb.malla("plantas", *triangulos(p, "UV0", por_vertice=luces))
+    glb.malla("plantas", *aclarar(*triangulos(p, "UV0", por_vertice=luces), CFG.get("max_plantas", 250000)))
+
+# --- Árboles: tarjetas con ramas dibujadas (ver arboles.py); su luz ya viene calculada ----
+o = bpy.data.objects.get("VR_arboles")
+if o:
+    shutil.copy(os.path.join(TRABAJO, "arboles_albedo.png"), os.path.join(SAL, "arboles_albedo.png"))
+    man["archivos"].append("arboles_albedo.ktx2")
+    luces, esc = [], []
+    for pase in ("natural", "lamparas"):
+        c = matriz(o.data.color_attributes["vr_" + pase].data, "color", len(o.data.vertices), 4)[:, :3]
+        e = max(float(c.max()), .05)
+        luces.append(("_" + pase.upper(), np.sqrt(np.clip(c / e, 0, 1))))
+        esc.append(round(e, 5))
+    man["arboles"] = esc
+    glb.malla("arboles", *triangulos(o, "UV0", por_vertice=luces))
 
 o = bpy.data.objects.get("VR_luminosos")
 if o:

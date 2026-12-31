@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three';
 
-const AN = 640, AL = 640, FILA = 76, MX = 28, Y0 = 92;
+const AN = 640, AL = 1048, FILA = 76, MX = 28, Y0 = 92;
 const _r = new THREE.Raycaster(), _q = new THREE.Quaternion();
 
 export class Menu {
@@ -15,7 +15,7 @@ export class Menu {
     this.lienzo = Object.assign(document.createElement('canvas'), { width: AN, height: AL });
     this.textura = new THREE.CanvasTexture(this.lienzo);
     this.textura.colorSpace = THREE.SRGBColorSpace;
-    this.malla = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.24),
+    this.malla = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.24 * AL / AN),
       new THREE.MeshBasicMaterial({ map: this.textura, transparent: true, side: THREE.DoubleSide, toneMapped: false }));
     this.malla.renderOrder = 40;
     this.malla.name = 'menu';
@@ -25,7 +25,7 @@ export class Menu {
   /** Lo cuelga de la mano izquierda, inclinado hacia la cara. */
   sujetar(mano, rayo, esMano) {
     (esMano ? rayo : mano).add(this.malla);
-    this.malla.position.set(0.05, 0.13, esMano ? 0.02 : -0.04);
+    this.malla.position.set(0.05, 0.19, esMano ? 0.02 : -0.04);
     this.malla.rotation.set(-0.7, 0, 0);
   }
 

@@ -8,12 +8,13 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--noche);color:var
 h1{margin:0;font-weight:400;font-style:italic;font-size:clamp(40px,8vw,76px);line-height:1.05}
 p{margin:0}small{opacity:.8}
 #carga{height:4px;max-width:420px;background:#fbeedb33}#carga i{display:block;height:100%;width:0;background:var(--salvia)}
-button{min-height:46px;padding:8px 20px;border:0;border-radius:6px;font:inherit;color:var(--crema);background:#fbeedb2b;cursor:pointer}
+button,select{min-height:46px;padding:8px 20px;border:0;border-radius:6px;font:inherit;color:var(--crema);background:#fbeedb2b;cursor:pointer}
 button:focus-visible{outline:3px solid var(--salvia);outline-offset:2px}
 button.principal,button[aria-pressed=true]{background:var(--terracota)}
 #acciones{display:flex;gap:12px;flex-wrap:wrap}[hidden]{display:none!important}
 #barra{position:fixed;left:0;right:0;bottom:0;display:flex;gap:6px;overflow-x:auto;padding:10px 12px 18px;background:#2a1710cc}
-#barra button{flex:none;padding:8px 14px;font-size:16px}
+#barra button,#barra select{flex:none;padding:8px 14px;font-size:16px}
 #aviso{position:fixed;left:50%;top:18px;transform:translateX(-50%);max-width:90vw;padding:8px 16px;border-radius:6px;background:#2a1710d9;text-align:center}
 #aviso:empty{display:none}
 #panel{position:fixed;right:8px;top:8px;margin:0;padding:8px 10px;background:#000a;font:13px/1.4 ui-monospace,monospace}
+select option,select optgroup{color:#2a1710;background:#fbeedb}

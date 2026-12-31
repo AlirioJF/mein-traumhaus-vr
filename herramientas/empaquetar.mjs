@@ -2,7 +2,7 @@
  * Paso 4 · Comprime la zona para las gafas.
  *   PNG -> KTX2 (la GPU la usa comprimida: ~8 veces menos memoria que PNG o JPG)
  *   GLB -> cuantizado + Meshopt
- * Uso: node herramientas/empaquetar.mjs trabajo/salon_intermedio assets/salon
+ * Uso: node herramientas/empaquetar.mjs trabajo/baja_intermedio assets/baja
  *
  * @author Alirio Jiménez Franco · código asistido por Claude (Anthropic)
  * @license MIT
@@ -29,13 +29,15 @@ const imageDecoder = async (b) => {
 };
 for (const n of man.archivos.filter((a) => a.endsWith('.ktx2') && a.includes(filtro))) {
   const color = n.includes('albedo');
-  // Suelo, obra y paisaje: ETC1S, muy pequeño. Muebles, vecinos y luz: UASTC, sin bloques ni bandas.
-  const uastc = !/^(suelo_albedo|obra_albedo|panorama)/.test(n);
+  // Lo que nunca se ve de cerca: ETC1S, muy pequeño. El resto: UASTC, sin bloques ni bandas.
+  const uastc = !/^(vecinos|cubierta)_albedo/.test(n);
+  // En el césped y el paisaje, casi lisos, la compresión con pérdida dibuja cuadros visibles.
+  const rdo = !/^(terreno_albedo|panorama)/.test(n);
   const png = await readFile(join(origen, n.replace('.ktx2', '.png')));
   const ktx = await encodeToKTX2(new Uint8Array(png), {
     isUASTC: uastc, generateMipmap: true, isPerceptual: color, isSetKTX2SRGBTransferFunc: color,
     qualityLevel: 235, compressionLevel: 2, uastcLDRQualityLevel: 1, needSupercompression: true,
-    enableRDO: uastc, rdoQualityLevel: 0.6, imageDecoder,
+    enableRDO: uastc && rdo, rdoQualityLevel: 0.45, imageDecoder,
   });
   await writeFile(join(destino, n), ktx);
   console.log(n, (ktx.length / 1e6).toFixed(2), 'MB');

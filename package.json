@@ -1,6 +1,6 @@
 {
   "name": "mein-traumhaus-vr",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Recorrido inmersivo WebXR por una casa Earthship, para Meta Quest 3, móvil y PC",
   "author": "Alirio Jiménez Franco (https://github.com/AlirioJF)",
@@ -8,7 +8,7 @@
   "type": "module",
   "scripts": {
     "servir": "python3 -m http.server 8080",
-    "empaquetar": "node herramientas/empaquetar.mjs trabajo/salon_intermedio assets/salon",
+    "empaquetar": "for z in baja alta exterior; do node herramientas/empaquetar.mjs trabajo/${z}_intermedio assets/$z; done",
     "probar": "node pruebas/probar.mjs"
   },
   "devDependencies": {

@@ -12,8 +12,9 @@ Salida (en la carpeta de trabajo):
   <zona>_vr.blend  mallas por atlas con UV sin solapes, listas para hornear
   <zona>_paso.json mapa de celdas transitables + datos para la página
 
-Uso: blender -b Earthship_V14.blend -P blender/01_preparar_zona.py -- config/salon.json trabajo
+Uso: blender -b Earthship_V16.blend -P blender/01_preparar_zona.py -- config/baja.json trabajo
 """
+import base64
 import collections
 import math
 import os
@@ -46,7 +47,12 @@ dentro = lambda p, a, b: all(a[i] <= p[i] <= b[i] for i in range(3))  # noqa: E7
 # Opcional: defectos que en una foto no se notan y al caminar sí (la V14 ya no los tiene):
 #   * «bajar»  separa superficies que ocupan el mismo plano (parpadeo o z-fighting)
 #   * «discos» añade suelos que faltan
+#   * «abrir»  gira una hoja de puerta: [x, y] de la bisagra y grados
 rep = CFG.get("reparaciones", {})
+for nombre, (hx, hy, g) in rep.get("abrir", {}).items():
+    q = bpy.data.objects[nombre]
+    T = Matrix.Translation((hx, hy, 0))
+    q.matrix_world = T @ Matrix.Rotation(math.radians(g), 4, "Z") @ T.inverted() @ q.matrix_world
 for nombre, dz in rep.get("bajar", {}).items():
     bpy.data.objects[nombre].location.z -= dz
 for d in rep.get("discos", []):
@@ -80,7 +86,8 @@ def candidatos():
         esq = [m @ Vector(c) for c in o.bound_box]
         lo = [min(v[i] for v in esq) for i in range(3)]
         hi = [max(v[i] for v in esq) for i in range(3)]
-        if any(hi[i] < V0[i] or lo[i] > V1[i] for i in range(3)) or max(hi[i] - lo[i] for i in range(3)) > 60:
+        if any(hi[i] < V0[i] or lo[i] > V1[i] for i in range(3)) or (
+                max(hi[i] - lo[i] for i in range(3)) > 60 and org.name not in CFG.get("terreno", [])):
             continue
         malla = bpy.data.meshes.new_from_object(o, preserve_all_data_layers=True, depsgraph=dg)
         if malla and len(malla.polygons):
@@ -116,6 +123,9 @@ def normalizar(malla, matriz, org):
         lv = np.empty(len(malla.loops), np.int32)
         malla.loops.foreach_get("vertex_index", lv)
         nuevo.uv.foreach_set("vector", (co[lv][:, :2] * 0.51).astype(np.float32).ravel())
+        # Alfombras que en el modelo no tienen UV: allí salen de un color liso y aquí también.
+        if org.name.startswith(tuple(CFG.get("sin_uv", [])) or "\0"):
+            nuevo.uv.foreach_set("vector", np.zeros(len(malla.loops) * 2, np.float32))
     uv = malla.uv_layers.active or malla.uv_layers[0]
     activo = uv.name
     for u in [u.name for u in malla.uv_layers if u.name != activo]:
@@ -162,6 +172,21 @@ def reducir(malla, objetivo):
     return res
 
 
+def acotar(malla):
+    """Recorta un terreno de cientos de metros a la caja de vecinos."""
+    bm = bmesh.new()
+    bm.from_mesh(malla)
+    for eje in (0, 1):
+        for lim, sg in ((V0[eje], -1), (V1[eje], 1)):
+            no = Vector((0, 0, 0))
+            no[eje] = sg
+            co = Vector((0, 0, 0))
+            co[eje] = lim
+            bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=co, plane_no=no, clear_outer=True)
+    bm.to_mesh(malla)
+    bm.free()
+
+
 piezas, ocultar = [], set()
 for nombre, malla, matriz, org, padre, planta in list(candidatos()):
     normalizar(malla, matriz, org)
@@ -171,7 +196,12 @@ for nombre, malla, matriz, org, padre, planta in list(candidatos()):
         malla = reducir(malla, lim[2] if not padre else lim[0] if dentro(c, Z0, Z1) else lim[1])
     else:
         d = [max(v.co[i] for v in malla.vertices) - min(v.co[i] for v in malla.vertices) for i in range(2)]
-        if max(d) > 2.5:
+        # Molduras y tubos con decenas de miles de caras: el atlas se llenaría de islas diminutas.
+        if org.name not in CFG.get("terreno", []):
+            malla = reducir(malla, CFG.get("max_triangulos", 3000))
+        elif max(d) > 60:
+            acotar(malla)
+        if max(d) > 2.5 and org.name not in CFG.get("terreno", []):
             trocear(malla, CFG["corte_m"])
     piezas.append((nombre, malla, planta))
     ocultar.add(padre.name if padre else org.name)
@@ -195,47 +225,129 @@ arbol = BVHTree.FromPolygons(verts, polis)
 # ---------------------------------------------------------------------------
 # 3. Mapa de paso: ¿dónde cabe una persona?
 # ---------------------------------------------------------------------------
-CEL = 0.05  # m por celda
+# Una celda puede tener varios suelos (planta baja, escalera, planta alta, observatorio).
+# Se buscan todos los que dejan sitio para la cabeza y se conservan los que se alcanzan
+# andando desde la semilla: 9 cm de desnivel como máximo, o un peldaño dentro de «escaleras».
+CEL = CFG.get("celda", 0.05)  # m por celda
 (px0, py0), (px1, py1) = CFG["caja_paseo"]
 nx, ny = int((px1 - px0) / CEL) + 1, int((py1 - py0) / CEL) + 1
-libre = np.zeros((ny, nx), bool)
+PASEOS = [(Vector(a), Vector(b)) for a, b in CFG["paseos"]]
+ESCALERAS = [(Vector(a), Vector(b)) for a, b in CFG.get("escaleras", [])]
+en = lambda p, cajas: any(dentro(p, a, b) for a, b in cajas)  # noqa: E731
+ABAJO, ARRIBA = Vector((0, 0, -1)), Vector((0, 0, 1))
+SUELOS = tuple(CFG["suelo"]["objetos"]) + ("Suelo_", "Losa_Suelo", "Quiosco_Suelo")
+
+
+def en_poligono(x, y, P):
+    r_ = False
+    for (x0, y0), (x1, y1) in zip(P, P[1:] + P[:1]):
+        if (y0 > y) != (y1 > y) and x < (x1 - x0) * (y - y0) / (y1 - y0) + x0:
+            r_ = not r_
+    return r_
+
+
+def permitido(x, y):
+    """Reparte el terreno entre zonas: dentro o fuera de la casa, con solape en las puertas."""
+    lado = CFG.get("lado")
+    if not lado:
+        return True
+    if any(math.hypot(x - a, y - b) < r_ for a, b, r_ in CFG["puertas"]):
+        return True
+    return any(en_poligono(x, y, P) for P in CFG["interior"]) == (lado == "dentro")
+
+
+suelos = {}  # (j, i) -> alturas utilizables
 for j in range(ny):
     for i in range(nx):
-        h = arbol.ray_cast(Vector((px0 + i * CEL, py0 + j * CEL, CFG["altura_libre"])), Vector((0, 0, -1)), 5)
-        libre[j, i] = h[0] is not None and -0.05 < h[0].z < 0.09
-# Recorrido por rectángulos: evita entrar en estancias que aún no están horneadas a detalle.
-if CFG.get("paseos"):
-    X, Y = px0 + np.arange(nx) * CEL, py0 + np.arange(ny) * CEL
-    libre &= np.any([((X >= a) & (X <= c))[None, :] & ((Y >= b) & (Y <= d))[:, None]
-                     for (a, b), (c, d) in CFG["paseos"]], axis=0)
-# Se resta el radio del cuerpo a los obstáculos.
-r = int(round(CFG["radio_cuerpo"] / CEL))
-ok = libre.copy()
-for dj in range(-r, r + 1):
-    for di in range(-r, r + 1):
-        if di * di + dj * dj > r * r + 1:
+        x, y = px0 + i * CEL, py0 + j * CEL
+        columnas = [(a, b) for a, b in PASEOS if a.x <= x <= b.x and a.y <= y <= b.y]
+        if not columnas or not permitido(x, y):
             continue
-        ok &= np.pad(libre, r, constant_values=True)[r + dj:r + dj + ny, r + di:r + di + nx]
-# Solo la zona conectada con el punto de inicio.
-si, sj = int((CFG["semilla"][0] - px0) / CEL), int((CFG["semilla"][1] - py0) / CEL)
-if not ok[sj, si]:
-    d = [(abs(j - sj) + abs(i - si), j, i) for j in range(ny) for i in range(nx) if ok[j, i]]
-    _, sj, si = min(d)
-zona = np.zeros_like(ok)
-cola = collections.deque([(sj, si)])
-zona[sj, si] = True
+        zt, zb = max(b.z for _, b in columnas) + .02, min(a.z for a, _ in columnas)
+        lista = []
+        while zt > zb:
+            h = arbol.ray_cast(Vector((x, y, zt)), ABAJO, zt - zb)
+            if h[0] is None:
+                break
+            z = h[0].z
+            zt = z - .02
+            # Una cara que mira hacia abajo es la base de un muro macizo vista desde dentro,
+            # salvo en los suelos declarados, que en algún modelo antiguo están del revés.
+            piso = h[1].z > .6 or (h[1].z < -.6 and piezas[duenyo[h[2]][0]][0].startswith(SUELOS))
+            if not piso or not any(a.z <= z <= b.z for a, b in columnas):
+                continue
+            t = arbol.ray_cast(Vector((x, y, z + .03)), ARRIBA, 3)
+            if t[0] is None or t[3] + .03 >= CFG["altura_libre"]:
+                lista.append(z)
+                zt = z - .30  # tarima, alfombra y losa son el mismo suelo
+        if lista:
+            suelos[(j, i)] = lista
+
+
+# Entre dos losas de jardín queda a veces una celda sin suelo válido (el rayo cae en la junta).
+# Si casi todas sus vecinas están a la misma altura, se rellena.
+for _ in range(2):
+    nuevas = {}
+    for j in range(1, ny - 1):
+        for i in range(1, nx - 1):
+            vec = [suelos.get((j + b, i + a), ()) for b in (-1, 0, 1) for a in (-1, 0, 1) if a or b]
+            if sum(1 for v in vec if v) < 6:
+                continue
+            for z in next(v for v in vec if v):
+                cerca_ = [min(v, key=lambda q: abs(q - z)) for v in vec if v]
+                cerca_ = [q for q in cerca_ if abs(q - z) < .15]
+                if len(cerca_) >= 6 and not any(abs(q - z) < .25 for q in suelos.get((j, i), ())):
+                    nuevas.setdefault((j, i), []).append(sum(cerca_) / len(cerca_))
+    for k, v in nuevas.items():
+        suelos[k] = sorted(list(suelos.get(k, ())) + v, reverse=True)
+
+
+def cabe(j, i, z):
+    """¿Hay suelo a una altura parecida bajo todo el cuerpo?"""
+    p = Vector((px0 + i * CEL, py0 + j * CEL, z))
+    esc = en(p, ESCALERAS)
+    r, dz = (.12, .37) if esc else (CFG["radio_cuerpo"], CFG.get("desnivel", .09))
+    n = int(round(r / CEL))
+    return all(any(abs(q - z) <= dz for q in suelos.get((j + b, i + a), ()))
+               for a in range(-n, n + 1) for b in range(-n, n + 1) if a * a + b * b <= n * n + 1)
+
+
+libres = {(j, i): [z for z in zs if cabe(j, i, z)] for (j, i), zs in suelos.items()}
+sx, sy, sz = CFG["semilla"]
+inicio = min(((j, i, z) for (j, i), zs in libres.items() for z in zs),
+             key=lambda c: math.hypot(px0 + c[1] * CEL - sx, py0 + c[0] * CEL - sy) + abs(c[2] - sz))
+hecho, cola = {inicio}, collections.deque([inicio])
 while cola:
-    j, i = cola.popleft()
-    for a, b in ((j + 1, i), (j - 1, i), (j, i + 1), (j, i - 1)):
-        if 0 <= a < ny and 0 <= b < nx and ok[a, b] and not zona[a, b]:
-            zona[a, b] = True
-            cola.append((a, b))
-print("PASO %.1f m2 de %.1f m2 libres" % (zona.sum() * CEL ** 2, libre.sum() * CEL ** 2))
+    j, i, z = cola.popleft()
+    paso = .24 if en(Vector((px0 + i * CEL, py0 + j * CEL, z)), ESCALERAS) else CFG.get("desnivel", .09)
+    for b, a in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        for q in libres.get((j + b, i + a), ()):
+            if abs(q - z) <= paso and (j + b, i + a, q) not in hecho:
+                hecho.add((j + b, i + a, q))
+                cola.append((j + b, i + a, q))
+# Capas: la primera guarda el suelo más bajo de cada celda; la segunda, el siguiente, etc.
+porcelda = collections.defaultdict(list)
+for j, i, z in hecho:
+    porcelda[(j, i)].append(z)
+capas = np.full((max(map(len, porcelda.values())), ny, nx), -32768, np.int16)
+for (j, i), zs in porcelda.items():
+    for k, z in enumerate(sorted(zs)):
+        capas[k, j, i] = round(z * 1000)
+celdas = np.array(sorted(hecho), np.float64)
+ALT = np.round(celdas[:, 2], 1)
+print("PASO %.1f m2, alturas de %.2f a %.2f m, %d capas" % (len(celdas) * CEL ** 2, celdas[:, 2].min(), celdas[:, 2].max(), len(capas)))
+json.dump({"origen": [px0, py0], "celda": CEL, "nx": nx, "ny": ny,
+           "capas": [base64.b64encode(c.astype("<i2").tobytes()).decode() for c in capas]},
+          open(os.path.join(TRABAJO, CFG["zona"] + "_paso.json"), "w"))
+if "--solo-paso" in EXTRA:
+    import pickle
+    with open(os.path.join(TRABAJO, CFG["zona"] + "_suelos.pkl"), "wb") as f:  # para auditar anchos de paso
+        pickle.dump({"origen": (px0, py0), "celda": CEL, "suelos": suelos, "hecho": hecho}, f)
+    sys.exit()
 
 # ---------------------------------------------------------------------------
 # 4. Visibilidad: rayos desde todos los puntos de vista posibles
 # ---------------------------------------------------------------------------
-celdas = np.argwhere(zona)
 visto = collections.Counter()
 rng = np.random.default_rng(7)
 N = CFG["rayos"]
@@ -244,7 +356,7 @@ for ini in range(0, N, 200000):
     c = celdas[rng.integers(len(celdas), size=k)]
     ox = px0 + (c[:, 1] + rng.random(k) - .5) * CEL
     oy = py0 + (c[:, 0] + rng.random(k) - .5) * CEL
-    oz = rng.choice(CFG["alturas_ojo"], k)
+    oz = c[:, 2] + rng.choice(CFG["alturas_ojo"], k)
     d = rng.normal(size=(k, 3))
     d /= np.linalg.norm(d, axis=1)[:, None]
     for x, y, z, (a, b, e) in zip(ox.tolist(), oy.tolist(), oz.tolist(), d.tolist()):
@@ -273,6 +385,13 @@ def clase(nombre, malla, planta, cara):
         return "terreno"
     if nombre in CFG["suelo"]["objetos"] and cara.normal.z * 1 and abs(cara.normal.z) > .9:
         return "suelo"
+    # Reglas por orden: la primera que se cumple decide el atlas.
+    if CFG.get("reglas"):
+        for q in CFG["reglas"]:
+            if ("caja" not in q or dentro(cara.center, *map(Vector, q["caja"]))) and (
+                    "prefijos" not in q or nombre.startswith(tuple(q["prefijos"]))) and max(malla["vr_lado"]) > q.get("lado_min", 0):
+                return q["atlas"]
+        return "vecinos"
     if not dentro(cara.center, Z0, Z1):
         return "vecinos"
     if nombre.startswith(tuple(CFG.get("cerca", [])) or "\0") and cara.center.y > CFG["y_jardin"]:
@@ -341,6 +460,11 @@ for ip, (nombre, malla, planta) in enumerate(piezas):
             (resto_col if g == "_resto" else destino).objects.link(o)
             grupos[g].append(o)
         bm.free()
+
+if CFG.get("arboles"):
+    from arboles import plantar  # noqa: E402
+    arb = plantar(CFG, TRABAJO)
+    destino.objects.link(arb)
 
 # Los originales ya están representados por sus copias recortadas.
 for n in ocultar:
@@ -415,6 +539,17 @@ for g in list(grupos):
     if g in CFG["atlas"]:
         uv = o.data.uv_layers.new(name="UV_ATLAS")
         o.data.uv_layers.active = uv
+        if g == "terreno":  # se ve desde arriba: una sola isla en planta, sin costuras
+            n = len(o.data.loops)
+            lv = np.empty(n, np.int32)
+            o.data.loops.foreach_get("vertex_index", lv)
+            co = np.empty(len(o.data.vertices) * 3, np.float32)
+            o.data.vertices.foreach_get("co", co)
+            xy = co.reshape(-1, 3)[:, :2]
+            t = (xy - xy.min(0)) / np.maximum(xy.max(0) - xy.min(0), 1e-6) * .998 + .001
+            uv.uv.foreach_set("vector", t[lv].astype(np.float32).ravel())
+            o.data.uv_layers["UV0"].active_render = True
+            continue
         bpy.context.view_layer.objects.active = o
         bpy.ops.object.mode_set(mode="EDIT")
         bpy.ops.mesh.select_all(action="SELECT")
@@ -446,8 +581,8 @@ N2, malos, ejemplos = 40000, 0, []
 c = celdas[rng.integers(len(celdas), size=N2)]
 d = rng.normal(size=(N2, 3))
 d /= np.linalg.norm(d, axis=1)[:, None]
-for (cj, ci), e in zip(c.tolist(), d.tolist()):
-    o3 = (px0 + ci * CEL, py0 + cj * CEL, 1.6)
+for (cj, ci, cz), e in zip(c.tolist(), d.tolist()):
+    o3 = (px0 + ci * CEL, py0 + cj * CEL, cz + 1.6)
     a, b = arbol.ray_cast(o3, e, 40), nuevo.ray_cast(o3, e, 40)
     if a[3] is not None and (b[3] is None or b[3] - a[3] > .01):
         malos += 1
@@ -455,9 +590,6 @@ for (cj, ci), e in zip(c.tolist(), d.tolist()):
             ejemplos.append([round(x, 2) for x in a[0]])
 print("HUECOS %.2f %% de los rayos" % (100 * malos / N2), ejemplos)
 
-json.dump({"origen": [px0, py0], "celda": CEL, "nx": nx, "ny": ny,
-           "filas": ["".join("1" if x else "0" for x in f) for f in zona]},
-          open(os.path.join(TRABAJO, CFG["zona"] + "_paso.json"), "w"))
 configurar_cycles(CFG["muestras_luz"])
 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(TRABAJO, CFG["zona"] + "_vr.blend"), compress=False, copy=True)
 print("PREPARADO", CFG["zona"])

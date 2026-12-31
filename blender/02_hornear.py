@@ -12,7 +12,7 @@ duplicar geometría y sin calcular ninguna luz en las gafas.
 Salida (EXR lineales, 32 bit): <zona>_<atlas>_{albedo,natural,lamparas}.exr
         <zona>_luz.blend con la luz de las plantas guardada por vértice
 
-Uso: blender -b trabajo/salon_vr.blend -P blender/02_hornear.py -- config/salon.json trabajo
+Uso: blender -b trabajo/baja_vr.blend -P blender/02_hornear.py -- config/baja.json trabajo
 """
 import os
 import sys

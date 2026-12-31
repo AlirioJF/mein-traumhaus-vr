@@ -27,6 +27,8 @@ export class LocomocionVR {
   constructor(renderer, rig, camara, paso, ui) {
     Object.assign(this, { renderer, rig, camara, paso, ui });
     this.suave = false;
+    this.piso = 0; // altura del suelo que se pisa
+    this.fuera = false; // en el jardín se avanza más deprisa y el arco llega más lejos
     this.apuntando = null;
     this.destino = null;
     this.giroListo = true;
@@ -97,12 +99,12 @@ export class LocomocionVR {
 
   #soltar(m) {
     if (this.apuntando !== m) return;
-    if (this.destino) this.irA(this.destino.x, this.destino.z);
+    if (this.destino) this.irA(this.destino.x, this.destino.z, undefined, undefined, this.destino.y);
     this.apuntando = null; this.destino = null;
   }
 
   /** Coloca la CABEZA (no el centro del área de juego) sobre (x, z). */
-  irA(x, z, haciaX, haciaZ) {
+  irA(x, z, haciaX, haciaZ, y = this.piso) {
     if (haciaX !== undefined) {
       this.camara.getWorldDirection(_v);
       this.#rotar(Math.atan2(_v.x, _v.z) * -1 + Math.atan2(haciaX - x, haciaZ - z));
@@ -110,6 +112,7 @@ export class LocomocionVR {
     this.camara.getWorldPosition(_p);
     this.rig.position.x += x - _p.x;
     this.rig.position.z += z - _p.z;
+    this.rig.position.y = this.piso = y;
     this.rig.updateMatrixWorld(true);
   }
 
@@ -121,25 +124,34 @@ export class LocomocionVR {
     this.rig.updateMatrixWorld(true);
   }
 
+  /** Arco de teletransporte: cae en el primer suelo que cruza, sea de la planta que sea. */
   #trazar(m) {
     m.rayo.getWorldPosition(_o);
-    _v.set(0, 0, -1).applyQuaternion(m.rayo.getWorldQuaternion(_q)).multiplyScalar(5.2);
+    _v.set(0, 0, -1).applyQuaternion(m.rayo.getWorldQuaternion(_q)).multiplyScalar(this.fuera ? 7.6 : 5.2);
     const pos = this.arco.geometry.attributes.position;
-    let fin = null;
+    let fin = null, c = null, ay = _o.y;
     for (let i = 0; i < PASOS; i++) {
       const t = i * 0.045;
-      let x = _o.x + _v.x * t, y = _o.y + _v.y * t - 4.9 * t * t, z = _o.z + _v.z * t;
-      if (fin) ({ x, y, z } = fin);
-      else if (y <= 0.02) fin = { x, y: 0.02, z };
-      pos.setXYZ(i, fin ? fin.x : x, fin ? 0.02 : y, fin ? fin.z : z);
+      const x = _o.x + _v.x * t, y = _o.y + _v.y * t - 4.9 * t * t, z = _o.z + _v.z * t;
+      if (!fin) {
+        // Al bajar: ¿hay suelo entre la altura anterior y esta?
+        const h = y < ay ? this.paso.altura(x, z, (ay + y) / 2, (ay - y) / 2 + 0.02) : null;
+        if (h !== null) { fin = { x, y: h, z }; c = fin; }
+        else if (y <= this.piso) {
+          c = this.paso.cercana(x, z, 0.35, this.piso);
+          // En el jardín el terreno puede estar más abajo: el arco sigue cayendo.
+          if (c || !this.fuera || y < this.piso - 1.8) fin = { x, y: Math.max(y, this.piso - 1.8), z };
+        }
+        ay = y;
+      }
+      pos.setXYZ(i, fin ? fin.x : x, fin ? fin.y + 0.02 : y, fin ? fin.z : z);
     }
     pos.needsUpdate = true;
-    const c = fin && this.paso.cercana(fin.x, fin.z, 0.35);
     this.destino = c;
     this.arco.visible = true;
     this.arco.material.color.set(c ? 0xa9b58c : 0xa4502f);
     this.aro.visible = !!c;
-    if (c) this.aro.position.set(c.x, 0.03, c.z);
+    if (c) this.aro.position.set(c.x, c.y + 0.03, c.z);
   }
 
   /** Se llama una vez por fotograma dentro de VR. */
@@ -160,11 +172,12 @@ export class LocomocionVR {
         const f = Math.hypot(x, y);
         if (f > 0.15) {
           this.camara.getWorldDirection(_v); _v.y = 0; _v.normalize();
-          const k = VELOCIDAD * dt;
+          const k = VELOCIDAD * (this.fuera ? 1.7 : 1) * dt;
           const dx = (-_v.x * y - _v.z * x) * k, dz = (-_v.z * y + _v.x * x) * k;
           this.camara.getWorldPosition(_p);
           const antes = { x: _p.x, z: _p.z };
-          this.paso.mover(_p, dx, dz);
+          _p.y = this.piso;
+          if (this.paso.mover(_p, dx, dz)) this.piso = _p.y;
           this.rig.position.x += _p.x - antes.x; this.rig.position.z += _p.z - antes.z;
           andando = Math.min(1, f);
         }
@@ -191,7 +204,10 @@ export class LocomocionVR {
 
     // Si alguien camina físicamente fuera de la sala, la imagen se funde a negro.
     this.camara.getWorldPosition(_p);
-    const fuera = this.paso.cercana(_p.x, _p.z, 1.1) ? 0 : 0.85;
+    // Los pies siguen al suelo que hay bajo la cabeza: también al subir la escalera andando de verdad.
+    this.piso = this.paso.altura(_p.x, _p.z, this.piso) ?? this.piso;
+    this.rig.position.y += (this.piso - this.rig.position.y) * (1 - Math.exp(-dt * 9));
+    const fuera = this.paso.cercana(_p.x, _p.z, 1.1, this.piso) ? 0 : 0.85;
     const u = this.velo.material.uniforms, k = 1 - Math.exp(-dt * 8);
     u.uV.value += (andando - u.uV.value) * k;
     u.uN.value += (fuera - u.uN.value) * k;

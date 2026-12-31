@@ -31,6 +31,8 @@ export function etiquetas() {
     g.add(s);
   }
   g.visible = false;
+  // Los datos son de la planta baja: arriba se verían a través del suelo.
+  g.planta = (n) => { for (const o of g.children) o.visible = n === 'baja'; };
   return g;
 }
 

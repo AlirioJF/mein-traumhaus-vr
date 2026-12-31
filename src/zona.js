@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { AMBIENTES, RUTA } from './config.js';
+import { AMBIENTES } from './config.js';
 
 /** Uniformes compartidos por todos los materiales: cambiar el ambiente cuesta una asignación. */
 export const luz = {
@@ -38,22 +38,41 @@ const OJO = /* glsl */`
   vec3 ojo(vec3 n) { return n / (1.0 + 0.45 * max(n.r, max(n.g, n.b))); }`;
 
 /** Material con luz en textura (suelo, obra, muebles, vecinos). */
-function materialAtlas(albedo, natural, lamparas, escala) {
+function materialAtlas(albedo, natural, lamparas, escala, fondo = [0, 0], cesped = false) {
   return new THREE.ShaderMaterial({
     side: THREE.DoubleSide, // una pieza fina no debe desaparecer vista por detrás
     uniforms: { ...luz, tA: { value: albedo }, tN: { value: natural }, tL: { value: lamparas },
-      uEsc: { value: new THREE.Vector2(...escala) } },
+      uEsc: { value: new THREE.Vector2(...escala) }, uFondo: { value: new THREE.Vector2(...fondo) } },
+    defines: cesped ? { CESPED: 1 } : {},
     vertexShader: /* glsl */`
-      varying vec2 vUv;
-      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      varying vec2 vUv; varying vec3 vP;
+      void main() { vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: /* glsl */`
       precision highp float;
-      uniform sampler2D tA, tN, tL; uniform vec3 uNatural; uniform float uLamparas; uniform vec2 uEsc;
-      varying vec2 vUv; ${TONO} ${OJO}
+      uniform sampler2D tA, tN, tL; uniform vec3 uNatural; uniform float uLamparas; uniform vec2 uEsc, uFondo;
+      varying vec2 vUv; varying vec3 vP; ${TONO} ${OJO}
+      #ifdef CESPED
+      // La textura del terreno cubre 50 m: de cerca se le añade grano de hierba, que se
+      // desvanece con la distancia para que no parpadee.
+      float azar(vec2 p) { p = fract(p * vec2(0.1031, 0.1130)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+      float ruido(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(azar(i), azar(i + vec2(1, 0)), f.x), mix(azar(i + vec2(0, 1)), azar(i + vec2(1, 1)), f.x), f.y); }
+      float hierba(vec3 p) {
+        float d = distance(cameraPosition, p), c = 1.0 - smoothstep(3.0, 11.0, d), m = 1.0 - smoothstep(12.0, 34.0, d);
+        float fino = ruido(p.xz * vec2(150.0, 46.0)) * 0.55 + ruido(p.zx * vec2(120.0, 38.0)) * 0.45;
+        return 1.0 + (fino - 0.5) * 1.15 * c + (ruido(p.xz * 9.0) - 0.5) * 0.34 * m;
+      }
+      #endif
       void main() {
         // Los mapas guardan sqrt(luz / escala): más precisión en las sombras con 8 bits.
         vec3 n = texture2D(tN, vUv).rgb, l = texture2D(tL, vUv).rgb;
         vec3 e = ojo(n * n * uEsc.x) * uNatural + l * l * uEsc.y * uLamparas;
+        // Texel sin ninguna luz: el reverso de una pared o una rendija. Se rellena con penumbra
+        // para que no se vea como un agujero negro.
+        e = mix(uNatural * uFondo.x + uFondo.y * uLamparas, e, smoothstep(0.0, 0.035, max(n.g, l.g)));
+        #ifdef CESPED
+        e *= hierba(vP);
+        #endif
         gl_FragColor = vec4(tono(texture2D(tA, vUv).rgb * e), 1.0);
       }`,
   });
@@ -136,14 +155,14 @@ function materialAgua() {
   });
 }
 
-/** Paisaje exterior: imagen de 360° proyectada en una esfera lejana. */
-function paisaje(textura, escala, centro) {
+/** Paisaje lejano: imagen de 360° que gira con la mirada pero no se acerca al andar. */
+function paisaje(textura, escala) {
   const m = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false,
     uniforms: { ...luz, tP: { value: textura }, uEsc: { value: escala } },
     vertexShader: /* glsl */`
       varying vec3 vD;
-      void main() { vD = position; vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      void main() { vD = position; vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
         gl_Position = p.xyww; /* siempre al fondo: se dibuja al final y no repinta píxeles */ }`,
     fragmentShader: /* glsl */`
       precision highp float; uniform sampler2D tP; uniform vec3 uNatural; uniform float uEsc; varying vec3 vD; ${TONO}
@@ -155,7 +174,7 @@ function paisaje(textura, escala, centro) {
       }`,
   });
   const e = new THREE.Mesh(new THREE.SphereGeometry(60, 48, 24), m);
-  e.position.set(centro[0], centro[2], -centro[1]);
+  e.frustumCulled = false;
   e.renderOrder = 10;
   e.name = 'paisaje';
   return e;
@@ -174,26 +193,28 @@ async function cargarLUT(url) {
 /**
  * Descarga la zona completa.
  * @param {THREE.WebGLRenderer} renderer
+ * @param {string} ruta carpeta de la zona
  * @param {(f:number)=>void} progreso fracción 0…1
  * @returns {Promise<{grupo:THREE.Group, paso:object, solidos:THREE.Mesh[]}>}
  */
-export async function cargarZona(renderer, progreso) {
-  const man = await (await fetch(RUTA + 'zona.json')).json();
+export async function cargarZona(renderer, ruta, progreso = () => {}) {
+  const man = await (await fetch(ruta + 'zona.json')).json();
   const ktx = new KTX2Loader().setTranscoderPath('vendor/three/addons/libs/basis/').detectSupport(renderer);
   const gltf = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 
   let hechos = 0;
   const total = man.archivos.length;
   const cuenta = (p) => p.then((r) => { progreso(++hechos / total); return r; });
-  const textura = (n, color) => cuenta(ktx.loadAsync(RUTA + n)).then((t) => {
+  const textura = (n, color) => cuenta(ktx.loadAsync(ruta + n)).then((t) => {
     t.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     t.anisotropy = color ? 4 : 1; // el suelo visto en rasante necesita anisotropía
+    t.onUpdate = () => { t.mipmaps = []; }; // ya está en la GPU: se libera la copia en memoria
     return t;
   });
 
   const [modelo, lut, ...tex] = await Promise.all([
-    cuenta(gltf.loadAsync(RUTA + 'zona.glb')),
-    cuenta(cargarLUT(RUTA + 'agx.lut')),
+    cuenta(gltf.loadAsync(ruta + 'zona.glb')),
+    cuenta(cargarLUT(ruta + 'agx.lut')),
     ...man.archivos.filter((a) => a.endsWith('.ktx2')).map((a) =>
       textura(a, a.includes('albedo')).then((t) => [a, t])),
   ]);
@@ -208,24 +229,45 @@ export async function cargarZona(renderer, progreso) {
     if (!o.isMesh) return;
     const g = o.name;
     if (man.atlas[g]) {
-      o.material = materialAtlas(T[`${g}_albedo.ktx2`], T[`${g}_natural.ktx2`], T[`${g}_lamparas.ktx2`], man.atlas[g]);
+      o.material = materialAtlas(T[`${g}_albedo.ktx2`], T[`${g}_natural.ktx2`], T[`${g}_lamparas.ktx2`], man.atlas[g], man.fondo?.[g], g === 'terreno');
       solidos.push(o);
     } else if (g === 'plantas') o.material = materialPlantas(T['plantas_albedo.ktx2'], man.plantas);
+    else if (g === 'arboles') o.material = materialPlantas(T['arboles_albedo.ktx2'], [man.arboles[0] * 0.45, man.arboles[1]]);
     else if (g === 'luminosos') { o.material = materialLuminoso(); }
     else if (g === 'agua') { o.material = materialAgua(); o.renderOrder = 15; }
     else if (g === 'vidrio') { o.material = materialVidrio(); o.renderOrder = 20; }
   });
-  grupo.add(modelo.scene, paisaje(T['panorama.ktx2'], man.panorama.escala, man.panorama.centro));
+  grupo.add(modelo.scene, paisaje(T['panorama.ktx2'], man.panorama.escala));
   // Nada se mueve: se evita recalcular matrices en cada fotograma.
   grupo.traverse((o) => { o.matrixAutoUpdate = false; o.updateMatrix(); });
-  return { grupo, paso: man.paso, solidos };
+  return { grupo, paso: man.paso, solidos, texturas: Object.values(T), bytes: man.bytes };
+}
+
+/**
+ * Desde arriba se ve el jardín entero, que la planta alta solo trae a trozos. En cuanto está
+ * cargado se le presta: misma geometría y texturas, sin gastar más memoria.
+ */
+export function prestar(alta, exterior) {
+  const suyo = alta.solidos.find((o) => o.name.endsWith('terreno'));
+  for (const o of exterior.solidos) {
+    if (!/(terreno|piscina|quiosco|estancia|huerta)$/.test(o.name)) continue;
+    const c = o.clone();
+    c.matrixAutoUpdate = false; c.matrix.copy(o.matrix);
+    alta.grupo.add(c);
+  }
+  if (suyo) suyo.visible = false;
+  alta.grupo.updateMatrixWorld(true);
 }
 
 /** Cambia de ambiente con una transición corta. `instante` la omite. */
 let meta = null;
+let pupila = 1, ultimo = 'dia';
+/** Adaptación del ojo: al salir al jardín la imagen se oscurece poco a poco, como una pupila que se cierra. */
+export function adaptar(fuera, instante = false) { pupila = fuera ? 0.6 : 1; ambiente(ultimo, instante); }
 export function ambiente(nombre, instante = false) {
   const a = AMBIENTES[nombre];
-  meta = { n: new THREE.Vector3(...a.tinte).multiplyScalar(a.natural), l: a.lamparas, e: a.exposicion };
+  ultimo = nombre;
+  meta = { n: new THREE.Vector3(...a.tinte).multiplyScalar(a.natural), l: a.lamparas, e: a.exposicion * (nombre === 'dia' ? pupila : nombre === 'noche' && pupila < 1 ? 2.4 : 1) };
   if (instante) { luz.uNatural.value.copy(meta.n); luz.uLamparas.value = meta.l; luz.uExp.value = meta.e; meta = null; }
 }
 export function animarAmbiente(dt) {
@@ -235,5 +277,5 @@ export function animarAmbiente(dt) {
   luz.uNatural.value.lerp(meta.n, k);
   luz.uLamparas.value += (meta.l - luz.uLamparas.value) * k;
   luz.uExp.value += (meta.e - luz.uExp.value) * k;
-  if (luz.uNatural.value.distanceTo(meta.n) < 1e-3 && Math.abs(meta.l - luz.uLamparas.value) < 1e-3) meta = null;
+  if (luz.uNatural.value.distanceTo(meta.n) < 1e-3 && Math.abs(meta.l - luz.uLamparas.value) + Math.abs(meta.e - luz.uExp.value) < 2e-3) meta = null;
 }
